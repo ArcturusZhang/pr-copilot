@@ -3,64 +3,69 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
-using PrCopilot.Inbox;
+using PrCopilot.UI.ViewModels;
 
 namespace PrCopilot.UI.Views;
 
 internal sealed partial class ProfilePickerWindow : Window
 {
-    private readonly Action<string> _onOpen;
+    private readonly ProfilePickerViewModel _viewModel;
+    private readonly CancellationTokenSource _closing = new();
 
-    public ProfilePickerWindow() : this([], null, _ => { })
+    public ProfilePickerWindow() : this([], null, (_, _) => { })
     {
     }
 
-    public ProfilePickerWindow(IReadOnlyList<DiscoveredProfile> profiles, string? initialError, Action<string> onOpen)
+    public ProfilePickerWindow(IReadOnlyList<DiscoveredProfile> profiles, string? initialError, Action<string, bool> onOpen)
+        : this(new ProfilePickerViewModel(profiles, initialError, onOpen))
     {
-        _onOpen = onOpen;
+    }
+
+    internal ProfilePickerWindow(ProfilePickerViewModel viewModel)
+    {
+        _viewModel = viewModel;
+        DataContext = viewModel;
         InitializeComponent();
-        ProfileList.ItemsSource = profiles;
-        if (profiles.Count > 0)
-            ProfileList.SelectedIndex = 0;
-        if (!string.IsNullOrWhiteSpace(initialError))
-            ShowError(initialError);
+        Closed += (_, _) =>
+        {
+            _closing.Cancel();
+            _closing.Dispose();
+        };
     }
 
-    private void OnProfileSelected(object? sender, SelectionChangedEventArgs e)
+    private void OnProfileDoubleTapped(object? sender, TappedEventArgs e)
     {
-        if (ProfileList.SelectedItem is DiscoveredProfile profile)
-            ProfilePathBox.Text = profile.ProfileDirectory;
+        if (_viewModel.TryOpenExisting(startManager: false))
+            Close();
     }
 
-    private void OnProfileDoubleTapped(object? sender, TappedEventArgs e) => TryOpen();
+    private void OnOpenClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel.TryOpenExisting(startManager: false))
+            Close();
+    }
 
-    private void OnOpenClick(object? sender, RoutedEventArgs e) => TryOpen();
+    private void OnOpenAndStartClick(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel.TryOpenExisting(startManager: true))
+            Close();
+    }
+
+    private async void OnInitializeClick(object? sender, RoutedEventArgs e)
+    {
+        if (await _viewModel.InitializeProfileAsync(_closing.Token))
+            Close();
+    }
+
+    private async void OnHostKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            if (await _viewModel.InitializeProfileAsync(_closing.Token))
+                Close();
+        }
+    }
 
     private void OnCloseClick(object? sender, RoutedEventArgs e) => Close();
-
-    private void TryOpen()
-    {
-        var candidate = (ProfilePathBox.Text ?? "").Trim();
-        if (string.IsNullOrWhiteSpace(candidate))
-        {
-            ShowError("Select a discovered profile or enter a valid gh-inbox profile path.");
-            return;
-        }
-        try
-        {
-            var validated = InboxPaths.ValidateProfile(candidate);
-            _onOpen(validated);
-            Close();
-        }
-        catch (ArgumentException ex)
-        {
-            ShowError(ex.Message);
-        }
-    }
-
-    private void ShowError(string message)
-    {
-        ErrorLabel.Text = message;
-        ErrorBanner.IsVisible = true;
-    }
 }

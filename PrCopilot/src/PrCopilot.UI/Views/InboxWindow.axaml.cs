@@ -15,6 +15,8 @@ internal sealed partial class InboxWindow : Window
 {
     private readonly InboxViewModel _viewModel;
     private readonly bool _startPolling;
+    private readonly bool _autoStartManager;
+    private readonly CancellationTokenSource _closing = new();
     private DispatcherTimer? _timer;
 
     public InboxWindow() : this(new InboxViewModel(
@@ -23,10 +25,11 @@ internal sealed partial class InboxWindow : Window
     {
     }
 
-    public InboxWindow(InboxViewModel viewModel, bool startPolling = true)
+    public InboxWindow(InboxViewModel viewModel, bool startPolling = true, bool autoStartManager = false)
     {
         _viewModel = viewModel;
         _startPolling = startPolling;
+        _autoStartManager = autoStartManager;
         DataContext = viewModel;
         InitializeComponent();
 
@@ -38,19 +41,24 @@ internal sealed partial class InboxWindow : Window
 
     private void OnWindowOpened(object? sender, EventArgs e)
     {
-        if (!_startPolling || _timer != null)
-            return;
+        if (_startPolling && _timer == null)
+        {
+            _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            _timer.Tick += (_, _) => _viewModel.RequestSnapshot();
+            _timer.Start();
+            _viewModel.RequestSnapshot();
+        }
 
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-        _timer.Tick += (_, _) => _viewModel.RequestSnapshot();
-        _timer.Start();
-        _viewModel.RequestSnapshot();
+        if (_autoStartManager)
+            _ = _viewModel.StartManagerAsync(_closing.Token);
     }
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
         _timer?.Stop();
         _timer = null;
+        _closing.Cancel();
+        _closing.Dispose();
         _viewModel.AlertRequested -= OnAlertRequested;
         _viewModel.Dispose();
     }
@@ -149,6 +157,9 @@ internal sealed partial class InboxWindow : Window
     }
 
     private void OnRefreshClick(object? sender, RoutedEventArgs e) => _viewModel.RefreshManager();
+
+    private async void OnStartManagerClick(object? sender, RoutedEventArgs e) =>
+        await _viewModel.StartManagerAsync(_closing.Token);
 
     private async void OnSyncHealthClick(object? sender, RoutedEventArgs e) =>
         await ShowTextAsync("Sync health / coverage", _viewModel.GetSyncDetail());

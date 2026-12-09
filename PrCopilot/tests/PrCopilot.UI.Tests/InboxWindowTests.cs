@@ -177,6 +177,79 @@ public class InboxWindowTests
         Assert.Null(vm.SelectedRow);
     }
 
+    [AvaloniaFact]
+    public async Task StartManagerButtonShowsOnlyWhenDisconnectedOrStoppedAndAvoidsDuplicates()
+    {
+        var connected = false;
+        var running = true;
+        var startCalls = 0;
+        var lockHeld = false;
+
+        using var vm = new InboxViewModel(
+            @"C:\profiles\github.com\42",
+            (_, _) =>
+            {
+                if (!connected)
+                    throw new IOException("No manager running");
+                var response = SnapshotResponse([Row("item-1")]);
+                return Task.FromResult(response with { Snapshot = response.Snapshot! with { IsRunning = running } });
+            },
+            dispatch: action => Dispatcher.UIThread.Post(action),
+            utcNow: () => Now,
+            startManager: (_, _, _) =>
+            {
+                startCalls++;
+                return Task.CompletedTask;
+            },
+            isManagerRunning: _ => lockHeld);
+
+        var window = new InboxWindow(vm, startPolling: false);
+        window.Show();
+        try
+        {
+            var startButton = window.FindControl<Button>("StartManagerButton")!;
+            Assert.True(vm.IsStartManagerVisible);
+            Assert.True(vm.CanStartManager);
+            Assert.True(startButton.IsVisible);
+
+            await vm.StartManagerAsync();
+            await vm.PendingRpc;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(1, startCalls);
+
+            // When manager lock is already held, do not launch a duplicate.
+            lockHeld = true;
+            await vm.StartManagerAsync();
+            await vm.PendingRpc;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(1, startCalls);
+            Assert.Contains("already running", vm.NoticeText);
+
+            // Once connected and running, Start Manager hides.
+            connected = true;
+            running = true;
+            vm.RequestSnapshot();
+            await vm.PendingRpc;
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(vm.IsStartManagerVisible);
+            Assert.False(vm.CanStartManager);
+            Assert.False(startButton.IsVisible);
+
+            // If monitor stops while still connected, Start Manager becomes visible again.
+            running = false;
+            lockHeld = false;
+            vm.RequestSnapshot();
+            await vm.PendingRpc;
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(vm.IsStartManagerVisible);
+            Assert.True(vm.CanStartManager);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     private static InboxQueueRow Row(string id, long version = 1) => new()
     {
         Id = id,

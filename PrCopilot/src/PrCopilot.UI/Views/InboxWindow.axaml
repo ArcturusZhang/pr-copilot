@@ -22,6 +22,12 @@
                    FontSize="12"
                    VerticalAlignment="Center" />
         <WrapPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top" ItemSpacing="6" LineSpacing="6">
+          <Button x:Name="StartManagerButton"
+                  Content="{Binding StartManagerButtonText}"
+                  Classes="accent"
+                  IsVisible="{Binding IsStartManagerVisible}"
+                  IsEnabled="{Binding CanStartManager}"
+                  Click="OnStartManagerClick" />
           <Button Content="Refresh (F5)" Click="OnRefreshClick" />
           <Button Content="Sync Health" Click="OnSyncHealthClick" />
           <Button Content="All History (F9)" Click="OnAllHistoryClick" />

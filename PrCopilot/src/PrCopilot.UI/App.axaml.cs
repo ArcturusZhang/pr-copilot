@@ -49,16 +49,16 @@ internal sealed class App : Application
     private static Window CreateProfilePickerWindow(IClassicDesktopStyleApplicationLifetime desktop, string? initialError)
     {
         var profiles = ProfileDiscovery.Discover();
-        var picker = new ProfilePickerWindow(profiles, initialError, selectedProfile =>
+        var picker = new ProfilePickerWindow(profiles, initialError, (selectedProfile, startManager) =>
         {
-            var next = CreateInboxOrLockErrorWindow(selectedProfile);
+            var next = CreateInboxOrLockErrorWindow(selectedProfile, autoStartManager: startManager);
             desktop.MainWindow = next;
             next.Show();
         });
         return picker;
     }
 
-    private static Window CreateInboxOrLockErrorWindow(string profileDirectory)
+    private static Window CreateInboxOrLockErrorWindow(string profileDirectory, bool autoStartManager = false)
     {
         InboxViewerLock viewerLock;
         try
@@ -73,6 +73,6 @@ internal sealed class App : Application
 
         var client = new InboxRpcClient(profileDirectory);
         var vm = new InboxViewModel(profileDirectory, client.SendAsync, viewerLock);
-        return new InboxWindow(vm);
+        return new InboxWindow(vm, startPolling: true, autoStartManager: autoStartManager);
     }
 }

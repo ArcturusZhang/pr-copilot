@@ -21,8 +21,11 @@ internal sealed class InboxViewModel : ViewModelBase, IDisposable
     private readonly InboxViewerRpc _rpc;
     private readonly IDisposable? _viewerLock;
     private readonly Func<DateTimeOffset> _utcNow;
+    private readonly Func<string, string?, CancellationToken, Task> _startManager;
+    private readonly Func<string, bool> _isManagerRunning;
     private bool _replacingRows;
     private bool _refreshRequested;
+    private bool _startingManager;
     private string _activity = "";
     private InboxRowViewModel? _selectedRow;
     private int _selectedViewIndex;
@@ -41,11 +44,15 @@ internal sealed class InboxViewModel : ViewModelBase, IDisposable
         Func<InboxRpcRequest, CancellationToken, Task<InboxRpcResponse>> send,
         IDisposable? viewerLock = null,
         Action<Action>? dispatch = null,
-        Func<DateTimeOffset>? utcNow = null)
+        Func<DateTimeOffset>? utcNow = null,
+        Func<string, string?, CancellationToken, Task>? startManager = null,
+        Func<string, bool>? isManagerRunning = null)
     {
         ProfileDirectory = profileDirectory;
         _viewerLock = viewerLock;
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
+        _startManager = startManager ?? ((profile, host, ct) => InboxManagerLauncher.LaunchAsync(profile, host, showViewer: false, ct));
+        _isManagerRunning = isManagerRunning ?? InboxManagerLauncher.IsManagerRunning;
         _rpc = new InboxViewerRpc(send, dispatch ?? (action => Dispatcher.UIThread.Post(action)));
         _selectedViewIndex = IndexOfView(_model.Query.View);
         _pageSizeText = _model.Query.Limit.ToString(CultureInfo.InvariantCulture);
@@ -143,6 +150,9 @@ internal sealed class InboxViewModel : ViewModelBase, IDisposable
     public bool HasSelection => _model.CaptureSelection() != null;
     public bool HasSelectedWorker => _model.CaptureSelection()?.ActiveEngagementId != null;
     public bool CanEngageSelected => _model.CaptureSelection() is { ActiveEngagementId: null };
+    public bool IsStartManagerVisible => !_model.IsConnected || _model.Snapshot is { IsRunning: false };
+    public bool CanStartManager => !_startingManager && IsStartManagerVisible;
+    public string StartManagerButtonText => _startingManager ? "Starting Manager..." : "Start Manager";
     public string PageButtonText => $"Page {_model.PageNumber} / {_model.PageCount}";
 
     public InboxQueueRow? CaptureSelection() => _model.CaptureSelection();
@@ -210,6 +220,52 @@ internal sealed class InboxViewModel : ViewModelBase, IDisposable
     }
 
     public void RefreshManager() => SendAction(new InboxRpcRequest { Operation = InboxRpcOperation.Refresh });
+
+    public async Task StartManagerAsync(CancellationToken cancellationToken = default)
+    {
+        if (_disposed || _startingManager)
+            return;
+
+        if ((_model.IsConnected && _model.Snapshot is { IsRunning: true }) || _isManagerRunning(ProfileDirectory))
+        {
+            _model.Notice = "An inbox manager is already running for this profile. Refreshing snapshot...";
+            Render();
+            RequestSnapshot();
+            return;
+        }
+
+        _startingManager = true;
+        _model.Notice = "Launching interactive Copilot CLI inbox manager...";
+        Render();
+
+        try
+        {
+            var host = _model.Snapshot?.Account.Host;
+            await Task.Run(() => _startManager(ProfileDirectory, host, cancellationToken), cancellationToken);
+            if (_disposed)
+                return;
+            _model.Notice = "Inbox manager session launched. Waiting for it to connect...";
+            Render();
+            RequestSnapshot();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException or PlatformNotSupportedException)
+        {
+            if (_disposed)
+                return;
+            _model.Notice = $"Could not start inbox manager: {ex.Message}";
+            Render();
+            RaiseAlert("Could not start inbox manager", InboxViewerDisplay.Sanitize(_model.Notice, multiline: true));
+        }
+        finally
+        {
+            _startingManager = false;
+            if (!_disposed)
+                NotifyCommandStates();
+        }
+    }
 
     public void StopMonitorConfirmed() => SendAction(new InboxRpcRequest { Operation = InboxRpcOperation.Stop });
 
@@ -429,6 +485,9 @@ internal sealed class InboxViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(HasSelection));
         OnPropertyChanged(nameof(HasSelectedWorker));
         OnPropertyChanged(nameof(CanEngageSelected));
+        OnPropertyChanged(nameof(IsStartManagerVisible));
+        OnPropertyChanged(nameof(CanStartManager));
+        OnPropertyChanged(nameof(StartManagerButtonText));
         OnPropertyChanged(nameof(PageButtonText));
     }
 
