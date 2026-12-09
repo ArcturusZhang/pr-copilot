@@ -59,6 +59,23 @@ internal sealed class MonitorTabItem : ViewModelBase, IDisposable
     public InProcessPrMonitorViewModel? InProcessMonitor { get; }
     public MonitorViewModel? ViewModel => ExternalMonitor;
 
+    public string RepositoryFullName
+    {
+        get
+        {
+            if (InProcessMonitor != null)
+                return $"{InProcessMonitor.Owner}/{InProcessMonitor.Repo}";
+            var hashIdx = _repoAndNumber.IndexOf('#');
+            if (hashIdx > 0)
+            {
+                var candidate = _repoAndNumber[..hashIdx].Trim();
+                if (candidate.Contains('/', StringComparison.Ordinal))
+                    return candidate;
+            }
+            return "";
+        }
+    }
+
     public bool IsInProcess => InProcessMonitor != null;
     public bool IsExternal => ExternalMonitor != null;
     public bool IsActivelyMonitored => IsExternal || InProcessMonitor?.IsMonitoringEnabled == true;

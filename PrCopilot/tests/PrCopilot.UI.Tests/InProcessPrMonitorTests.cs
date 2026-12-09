@@ -304,4 +304,119 @@ public class InProcessPrMonitorTests
         var prParentGrid = Assert.IsType<Grid>(prWrap.Parent);
         Assert.Empty(prParentGrid.ColumnDefinitions);
     }
+
+    [AvaloniaFact]
+    public async Task RepositoryFilterSortsByCountCombinesWithSearchAndSupportsBulkMonitorAndPause()
+    {
+        var storePath = Path.Combine(Path.GetTempPath(), "pr-copilot-repo-filter-" + Guid.NewGuid().ToString("N") + ".json");
+        var prs = new List<UserPrInfo>
+        {
+            new() { Owner = "Beta", Repo = "tools", Number = 1, Title = "Beta fix", Url = "https://github.com/Beta/tools/pull/1" },
+            new() { Owner = "Alpha", Repo = "sdk", Number = 2, Title = "Alpha feature", Url = "https://github.com/Alpha/sdk/pull/2" }
+        };
+        for (var i = 10; i < 22; i++)
+        {
+            prs.Add(new UserPrInfo
+            {
+                Owner = "Azure",
+                Repo = "azure-sdk-for-net",
+                Number = i,
+                Title = $"SDK change {i}",
+                Url = $"https://github.com/Azure/azure-sdk-for-net/pull/{i}"
+            });
+        }
+
+        var backend = new FakePrMonitorBackend { CurrentUser = "octocat", UserPrs = prs };
+        var sdk = new FakeCopilotSdkService();
+        var store = new MonitoredPrStore(storePath);
+        using var vm = new MainWindowViewModel(
+            new UiLaunchOptions { Mode = UiLaunchMode.ProfilePicker },
+            discoverProfiles: () => [],
+            discoverMonitors: () => [],
+            sdkService: sdk,
+            prBackend: backend,
+            monitoredPrStore: store,
+            manageMonitorPidFiles: false);
+
+        var confirmCalls = new List<string>();
+        var approveConfirm = false;
+        vm.SetDialogHandlers(
+            _ => Task.FromResult<InboxClarificationResolution?>(null),
+            prompt =>
+            {
+                confirmCalls.Add(prompt);
+                return Task.FromResult(approveConfirm);
+            });
+
+        var window = new MainWindow(vm, startTimers: false);
+        window.Show();
+        try
+        {
+            await vm.StartMonitoringAsync(null);
+            Dispatcher.UIThread.RunJobs();
+
+            // Sorted: All (14), Azure/azure-sdk-for-net (12), Alpha/sdk (1), Beta/tools (1).
+            Assert.Equal(4, vm.AvailableRepositories.Count);
+            Assert.Equal("All repositories (14)", vm.AvailableRepositories[0].DisplayLabel);
+            Assert.Equal("Azure/azure-sdk-for-net (12)", vm.AvailableRepositories[1].DisplayLabel);
+            Assert.Equal("Alpha/sdk (1)", vm.AvailableRepositories[2].DisplayLabel);
+            Assert.Equal("Beta/tools (1)", vm.AvailableRepositories[3].DisplayLabel);
+
+            // Select Azure/azure-sdk-for-net (12 PRs > 10 threshold).
+            vm.SelectedRepository = vm.AvailableRepositories[1];
+            Assert.Equal(12, vm.FilteredMonitoredPrs.Count);
+            Assert.True(vm.CanMonitorShown);
+            Assert.False(vm.CanPauseShown);
+            Assert.Equal("Monitor Shown (12)", vm.MonitorShownLabel);
+
+            // Declining >10 confirmation starts 0 PRs.
+            approveConfirm = false;
+            Assert.Equal(0, await vm.MonitorShownAsync());
+            Assert.Single(confirmCalls);
+            Assert.Equal(0, vm.ActiveMonitorCount);
+
+            // Narrow with search to 2 PRs (<=10) -> starts immediately with NO confirmation prompt!
+            vm.PrFilterText = "change 1";
+            Assert.Equal(10, vm.FilteredMonitoredPrs.Count);
+            vm.PrFilterText = "change 2";
+            Assert.Equal(2, vm.FilteredMonitoredPrs.Count);
+
+            var started = await vm.MonitorShownAsync();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(2, started);
+            Assert.Single(confirmCalls); // still only 1 confirm from earlier >10 check
+            Assert.Equal(2, vm.ActiveMonitorCount);
+            Assert.False(vm.CanMonitorShown);
+            Assert.True(vm.CanPauseShown);
+            Assert.True(store.Contains("Azure/azure-sdk-for-net#20"));
+            Assert.True(store.Contains("Azure/azure-sdk-for-net#21"));
+
+            // Combine repo + Monitoring only.
+            vm.PrFilterText = "";
+            vm.ShowMonitoringOnly = true;
+            Assert.Equal(2, vm.FilteredMonitoredPrs.Count);
+            Assert.Equal("Azure/azure-sdk-for-net", vm.SelectedRepository?.Repository);
+
+            // Pause Shown pauses the 2 monitored PRs and updates persistence.
+            var paused = vm.PauseShown();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(2, paused);
+            Assert.Equal(0, vm.ActiveMonitorCount);
+            Assert.Empty(vm.FilteredMonitoredPrs);
+            Assert.False(store.Contains("Azure/azure-sdk-for-net#20"));
+
+            // Selecting a repo and closing its only PR falls back to All repositories cleanly.
+            vm.ShowMonitoringOnly = false;
+            vm.SelectedRepository = vm.AvailableRepositories.First(r => r.Repository == "Beta/tools");
+            Assert.Single(vm.FilteredMonitoredPrs);
+            vm.CloseMonitorTab(vm.FilteredMonitoredPrs[0]);
+            Assert.Null(vm.SelectedRepository?.Repository);
+            Assert.Equal(13, vm.FilteredMonitoredPrs.Count);
+        }
+        finally
+        {
+            window.Close();
+            try { File.Delete(storePath); } catch { }
+        }
+    }
 }

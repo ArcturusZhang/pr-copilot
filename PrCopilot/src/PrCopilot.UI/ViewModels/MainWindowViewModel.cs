@@ -39,6 +39,8 @@ internal sealed class MainWindowViewModel : ViewModelBase, IDisposable
     private string _prTargetInput = "";
     private string _prFilterText = "";
     private bool _showMonitoringOnly;
+    private RepoFilterOption? _selectedRepository;
+    private bool _updatingRepositories;
     private string _monitorLaunchStatus = "";
     private string _rateLimitBanner = "";
     private bool _isLaunchingMonitor;
@@ -121,6 +123,7 @@ internal sealed class MainWindowViewModel : ViewModelBase, IDisposable
     public ProfilePickerViewModel ProfilePicker { get; }
     public ObservableCollection<MonitorTabItem> MonitoredPrs { get; } = [];
     public ObservableCollection<MonitorTabItem> FilteredMonitoredPrs { get; } = [];
+    public ObservableCollection<RepoFilterOption> AvailableRepositories { get; } = [];
     public ObservableCollection<EngageChatViewModel> EngageChats { get; } = [];
 
     public void SetDialogHandlers(
@@ -237,6 +240,27 @@ internal sealed class MainWindowViewModel : ViewModelBase, IDisposable
                 RefreshFilteredMonitors();
         }
     }
+
+    public RepoFilterOption? SelectedRepository
+    {
+        get => _selectedRepository;
+        set
+        {
+            if (SetProperty(ref _selectedRepository, value) && !_updatingRepositories)
+                RefreshFilteredMonitors();
+        }
+    }
+
+    public int MonitorShownCount => FilteredMonitoredPrs.Count(t =>
+        t.IsInProcess && t.InProcessMonitor is { IsMonitoringEnabled: false, CanToggleMonitoring: true });
+
+    public int PauseShownCount => FilteredMonitoredPrs.Count(t =>
+        t.IsInProcess && t.InProcessMonitor is { IsMonitoringEnabled: true, CanToggleMonitoring: true });
+
+    public bool CanMonitorShown => MonitorShownCount > 0;
+    public bool CanPauseShown => PauseShownCount > 0;
+    public string MonitorShownLabel => MonitorShownCount > 0 ? $"Monitor Shown ({MonitorShownCount})" : "Monitor Shown";
+    public string PauseShownLabel => PauseShownCount > 0 ? $"Pause Shown ({PauseShownCount})" : "Pause Shown";
 
     public string RateLimitBanner
     {
@@ -504,6 +528,54 @@ internal sealed class MainWindowViewModel : ViewModelBase, IDisposable
         NotifyMonitorCollectionChanged();
     }
 
+    public async Task<int> MonitorShownAsync()
+    {
+        if (_disposed)
+            return 0;
+
+        var targets = FilteredMonitoredPrs
+            .Where(t => t.IsInProcess && t.InProcessMonitor is { IsMonitoringEnabled: false, CanToggleMonitoring: true })
+            .ToList();
+        if (targets.Count == 0)
+            return 0;
+
+        if (targets.Count > 10 && _confirmHandler != null)
+        {
+            var repoScope = _selectedRepository?.Repository ?? "all matching repositories";
+            var approved = await _confirmHandler(
+                $"Start active monitoring for {targets.Count} pull requests in {repoScope}?\n\n" +
+                "Status checks are throttled (max 2 concurrent) and automatically pause if GitHub rate limits are reached.");
+            if (!approved)
+                return 0;
+        }
+
+        foreach (var tab in targets)
+            tab.InProcessMonitor!.SetMonitoringEnabled(true, triggerImmediatePoll: true);
+
+        NotifyMonitorCollectionChanged();
+        MonitorLaunchStatus = $"Started monitoring {targets.Count} PR(s).";
+        return targets.Count;
+    }
+
+    public int PauseShown()
+    {
+        if (_disposed)
+            return 0;
+
+        var targets = FilteredMonitoredPrs
+            .Where(t => t.IsInProcess && t.InProcessMonitor is { IsMonitoringEnabled: true, CanToggleMonitoring: true })
+            .ToList();
+        if (targets.Count == 0)
+            return 0;
+
+        foreach (var tab in targets)
+            tab.InProcessMonitor!.SetMonitoringEnabled(false, triggerImmediatePoll: false);
+
+        NotifyMonitorCollectionChanged();
+        MonitorLaunchStatus = $"Paused monitoring for {targets.Count} PR(s).";
+        return targets.Count;
+    }
+
     public void CloseMonitorTab(MonitorTabItem tab, bool markDismissed = true)
     {
         if (!MonitoredPrs.Contains(tab))
@@ -753,11 +825,46 @@ internal sealed class MainWindowViewModel : ViewModelBase, IDisposable
     private void UpdateRateLimitBanner(DateTimeOffset now) =>
         RateLimitBanner = _rateLimitCoordinator.FormatBanner(now) ?? "";
 
+    private void RefreshAvailableRepositories()
+    {
+        var previousRepo = _selectedRepository?.Repository;
+        var repoGroups = MonitoredPrs
+            .Where(t => !string.IsNullOrWhiteSpace(t.RepositoryFullName))
+            .GroupBy(t => t.RepositoryFullName, StringComparer.OrdinalIgnoreCase)
+            .Select(g => new RepoFilterOption(g.First().RepositoryFullName, g.Count()))
+            .OrderByDescending(r => r.Count)
+            .ThenBy(r => r.Repository, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        _updatingRepositories = true;
+        try
+        {
+            AvailableRepositories.Clear();
+            var allOption = new RepoFilterOption(null, MonitoredPrs.Count);
+            AvailableRepositories.Add(allOption);
+            foreach (var option in repoGroups)
+                AvailableRepositories.Add(option);
+
+            var preserved = previousRepo != null
+                ? AvailableRepositories.FirstOrDefault(r => string.Equals(r.Repository, previousRepo, StringComparison.OrdinalIgnoreCase))
+                : null;
+            SelectedRepository = preserved ?? allOption;
+        }
+        finally
+        {
+            _updatingRepositories = false;
+        }
+    }
+
     private void RefreshFilteredMonitors()
     {
+        var selectedRepo = _selectedRepository?.Repository;
         var query = (_prFilterText ?? "").Trim();
         var matching = MonitoredPrs.Where(tab =>
         {
+            if (selectedRepo != null &&
+                !string.Equals(tab.RepositoryFullName, selectedRepo, StringComparison.OrdinalIgnoreCase))
+                return false;
             if (_showMonitoringOnly && !tab.IsActivelyMonitored)
                 return false;
             if (string.IsNullOrEmpty(query))
@@ -772,10 +879,17 @@ internal sealed class MainWindowViewModel : ViewModelBase, IDisposable
             FilteredMonitoredPrs.Add(item);
 
         OnPropertyChanged(nameof(PrFilterSummary));
+        OnPropertyChanged(nameof(MonitorShownCount));
+        OnPropertyChanged(nameof(PauseShownCount));
+        OnPropertyChanged(nameof(CanMonitorShown));
+        OnPropertyChanged(nameof(CanPauseShown));
+        OnPropertyChanged(nameof(MonitorShownLabel));
+        OnPropertyChanged(nameof(PauseShownLabel));
     }
 
     private void NotifyMonitorCollectionChanged()
     {
+        RefreshAvailableRepositories();
         RefreshFilteredMonitors();
         OnPropertyChanged(nameof(HasMonitoredPrs));
         OnPropertyChanged(nameof(HasNoMonitoredPrs));

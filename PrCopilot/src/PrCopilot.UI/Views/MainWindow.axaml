@@ -163,9 +163,9 @@
 
         <!-- Master-Detail Two-Column Layout (Left: PR List, Right: Selected PR Details) -->
         <Grid Grid.Row="3" ColumnDefinitions="360,6,*" IsVisible="{Binding HasMonitoredPrs}">
-          <!-- Left Column: Search/Filter + Vertical Scrollable PR List -->
+          <!-- Left Column: Repo Selector + Search/Filter + Bulk Actions + Vertical Scrollable PR List -->
           <Border Grid.Column="0" Classes="card" Padding="8">
-            <Grid RowDefinitions="Auto,Auto,Auto,*" RowSpacing="6">
+            <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,*" RowSpacing="6">
               <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="6">
                 <TextBlock Grid.Column="0" Classes="section-title" Text="Pull Requests" Margin="4,0,0,0" VerticalAlignment="Center" />
                 <CheckBox x:Name="MonitoringOnlyCheckBox"
@@ -173,13 +173,32 @@
                           Content="Monitoring only"
                           IsChecked="{Binding ShowMonitoringOnly}" />
               </Grid>
+              <ComboBox x:Name="RepoFilterCombo"
+                        Grid.Row="1"
+                        ItemsSource="{Binding AvailableRepositories}"
+                        SelectedItem="{Binding SelectedRepository}"
+                        HorizontalAlignment="Stretch" />
               <TextBox x:Name="PrFilterBox"
-                       Grid.Row="1"
+                       Grid.Row="2"
                        Text="{Binding PrFilterText}"
                        Watermark="Filter by repo, title, or #number..." />
-              <TextBlock Grid.Row="2" Text="{Binding PrFilterSummary}" Classes="muted" FontSize="11" Margin="4,0,0,0" />
+              <WrapPanel Grid.Row="3" Orientation="Horizontal" ItemSpacing="6" LineSpacing="6">
+                <Button x:Name="MonitorShownButton"
+                        Content="{Binding MonitorShownLabel}"
+                        Padding="8,3"
+                        FontSize="12"
+                        IsEnabled="{Binding CanMonitorShown}"
+                        Click="OnMonitorShownClick" />
+                <Button x:Name="PauseShownButton"
+                        Content="{Binding PauseShownLabel}"
+                        Padding="8,3"
+                        FontSize="12"
+                        IsEnabled="{Binding CanPauseShown}"
+                        Click="OnPauseShownClick" />
+              </WrapPanel>
+              <TextBlock Grid.Row="4" Text="{Binding PrFilterSummary}" Classes="muted" FontSize="11" Margin="4,0,0,0" />
               <ListBox x:Name="MonitorTabsList"
-                       Grid.Row="3"
+                       Grid.Row="5"
                        ItemsSource="{Binding FilteredMonitoredPrs}"
                        SelectedItem="{Binding SelectedMonitorTab}">
                 <ListBox.ItemTemplate>

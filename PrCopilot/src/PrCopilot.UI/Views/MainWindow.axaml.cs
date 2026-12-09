@@ -170,6 +170,12 @@ internal sealed partial class MainWindow : Window
             _viewModel.ToggleMonitorTab(tab);
     }
 
+    private async void OnMonitorShownClick(object? sender, RoutedEventArgs e) =>
+        await _viewModel.MonitorShownAsync();
+
+    private void OnPauseShownClick(object? sender, RoutedEventArgs e) =>
+        _viewModel.PauseShown();
+
     private void OnCloseMonitorTabClick(object? sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: MonitorTabItem tab })
