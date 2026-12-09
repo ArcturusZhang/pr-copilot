@@ -1,0 +1,150 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:PrCopilot.UI.ViewModels"
+             x:Class="PrCopilot.UI.Views.InboxView"
+             x:DataType="vm:InboxViewModel">
+  <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="12" RowSpacing="10">
+    <!-- Top Health & Global Actions -->
+    <Border Grid.Row="0" Classes="card">
+      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+        <Border Grid.Column="0" Classes="pill" Background="{Binding ConnectionStatusBrush}" VerticalAlignment="Top" Margin="0,2,0,0">
+          <TextBlock Classes="pill-text" Text="{Binding ConnectionStatusText}" />
+        </Border>
+        <TextBlock Grid.Column="1"
+                   Text="{Binding HealthText}"
+                   TextWrapping="Wrap"
+                   FontSize="12"
+                   VerticalAlignment="Center" />
+        <WrapPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top" ItemSpacing="6" LineSpacing="6">
+          <Button x:Name="StartManagerButton"
+                  Content="{Binding StartManagerButtonText}"
+                  Classes="accent"
+                  IsVisible="{Binding IsStartManagerVisible}"
+                  IsEnabled="{Binding CanStartManager}"
+                  Click="OnStartManagerClick" />
+          <Button x:Name="SwitchProfileButton" Content="Switch Profile" Click="OnSwitchProfileClick" />
+          <Button Content="Refresh (F5)" Click="OnRefreshClick" />
+          <Button Content="Sync Health" Click="OnSyncHealthClick" />
+          <Button Content="All History (F9)" Click="OnAllHistoryClick" />
+          <Button Content="Inspect Engagement..." Click="OnInspectEngagementIdClick" />
+          <Button Content="Stop Monitor" Click="OnStopMonitorClick" />
+          <Button Content="Help (F1)" Click="OnHelpClick" />
+        </WrapPanel>
+      </Grid>
+    </Border>
+
+    <!-- Filter & Pagination Toolbar -->
+    <Border Grid.Row="1" Classes="card" Padding="10">
+      <Grid RowDefinitions="Auto,Auto" RowSpacing="8">
+        <Grid Grid.Row="0" ColumnDefinitions="Auto,240,Auto,*,Auto,Auto,Auto,76,Auto,Auto,Auto" ColumnSpacing="8">
+          <TextBlock Grid.Column="0" Text="View:" VerticalAlignment="Center" />
+          <ComboBox x:Name="ViewCombo"
+                    Grid.Column="1"
+                    ItemsSource="{Binding Views}"
+                    SelectedIndex="{Binding SelectedViewIndex}"
+                    HorizontalAlignment="Stretch" />
+          <TextBlock Grid.Column="2" Text="Search:" VerticalAlignment="Center" />
+          <TextBox x:Name="SearchBox"
+                   Grid.Column="3"
+                   Text="{Binding SearchText}"
+                   Watermark="Item ID, repo, #number, title, or summary"
+                   KeyDown="OnSearchKeyDown" />
+          <Button Grid.Column="4" Content="Apply" Click="OnApplyFilterClick" />
+          <Button Grid.Column="5" Content="Clear" Click="OnClearSearchClick" />
+          <TextBlock Grid.Column="6" Text="Size:" VerticalAlignment="Center" />
+          <TextBox x:Name="PageSizeBox"
+                   Grid.Column="7"
+                   Text="{Binding PageSizeText}"
+                   KeyDown="OnSearchKeyDown" />
+          <Button Grid.Column="8" Content="◀ Prev" IsEnabled="{Binding CanPreviousPage}" Click="OnPreviousPageClick" />
+          <Button Grid.Column="9" Content="{Binding PageButtonText}" Click="OnGoToPageClick" />
+          <Button Grid.Column="10" Content="Next ▶" IsEnabled="{Binding CanNextPage}" Click="OnNextPageClick" />
+        </Grid>
+        <TextBlock Grid.Row="1" Text="{Binding PageSummaryText}" Classes="muted" TextTrimming="CharacterEllipsis" />
+      </Grid>
+    </Border>
+
+    <!-- Master / Detail Queue View -->
+    <Grid Grid.Row="2" ColumnDefinitions="1.15*,6,1*">
+      <!-- Left: Server-Ordered Queue List -->
+      <Border Grid.Column="0" Classes="card" Padding="8">
+        <Grid RowDefinitions="Auto,*" RowSpacing="6">
+          <TextBlock Grid.Row="0" Classes="section-title" Text="Queue (server order) — double-click or F3 for full evidence" Margin="4,0,0,2" />
+          <ListBox x:Name="QueueList"
+                   Grid.Row="1"
+                   ItemsSource="{Binding Rows}"
+                   SelectedItem="{Binding SelectedRow}"
+                   IsEnabled="{Binding IsCurrentPage}"
+                   DoubleTapped="OnQueueDoubleTapped"
+                   KeyDown="OnQueueKeyDown">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:InboxRowViewModel">
+                <Border Padding="8,6" CornerRadius="6" Margin="0,2">
+                  <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="3">
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                      <TextBlock Grid.Column="0" Text="{Binding RepoAndNumber}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                      <Border Grid.Column="1" Classes="pill" Background="{Binding PriorityBrush}">
+                        <TextBlock Classes="pill-text" Text="{Binding PriorityText}" />
+                      </Border>
+                      <Border Grid.Column="2" Classes="pill" Background="{Binding StateBrush}">
+                        <TextBlock Classes="pill-text" Text="{Binding StateText}" />
+                      </Border>
+                    </Grid>
+                    <TextBlock Grid.Row="1" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Row="2" Text="{Binding MetaText}" Classes="muted" FontSize="11" />
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+      </Border>
+
+      <GridSplitter Grid.Column="1" Background="Transparent" ResizeDirection="Columns" />
+
+      <!-- Right: Selected Item Detail & Action Buttons -->
+      <Border Grid.Column="2" Classes="card" Padding="10">
+        <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
+          <TextBlock Grid.Row="0" Classes="section-title" Text="Selected Item — exact ID &amp; version captured on action" />
+          <TextBox x:Name="DetailBox"
+                   Grid.Row="1"
+                   Text="{Binding DetailText, Mode=OneWay}"
+                   IsReadOnly="True"
+                   AcceptsReturn="True"
+                   TextWrapping="Wrap"
+                   FontFamily="Cascadia Mono, Consolas, Menlo, monospace"
+                   FontSize="12" />
+          <StackPanel Grid.Row="2" Spacing="6">
+            <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6">
+              <Button Content="Engage..." Classes="accent" IsEnabled="{Binding HasSelection}" Click="OnEngageClick" />
+              <Button Content="Evidence (F3)" IsEnabled="{Binding HasSelection}" Click="OnEvidenceClick" />
+              <Button Content="Open Source (F8)" IsEnabled="{Binding HasSelection}" Click="OnOpenSourceClick" />
+              <Button Content="Item History (F7)" IsEnabled="{Binding HasSelection}" Click="OnItemHistoryClick" />
+            </WrapPanel>
+            <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6">
+              <Button Content="Pin..." IsEnabled="{Binding HasSelection}" Click="OnPinClick" />
+              <Button Content="Unpin" IsEnabled="{Binding HasSelection}" Click="OnUnpinClick" />
+              <Button Content="Snooze..." IsEnabled="{Binding HasSelection}" Click="OnSnoozeClick" />
+              <Button Content="Unsnooze" IsEnabled="{Binding HasSelection}" Click="OnUnsnoozeClick" />
+              <Button Content="Mark Handled..." IsEnabled="{Binding HasSelection}" Click="OnMarkDoneClick" />
+              <Button Content="Dismiss..." IsEnabled="{Binding HasSelection}" Click="OnDismissClick" />
+              <Button Content="Reopen" IsEnabled="{Binding HasSelection}" Click="OnReopenClick" />
+              <Button Content="Retry" IsEnabled="{Binding HasSelection}" Click="OnRetryClick" />
+            </WrapPanel>
+            <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6">
+              <Button Content="Inspect Worker (F6)" IsEnabled="{Binding HasSelectedWorker}" Click="OnInspectWorkerClick" />
+              <Button Content="Resume Worker..." IsEnabled="{Binding HasSelectedWorker}" Click="OnResumeWorkerClick" />
+              <Button Content="Cancel Engagement..." IsEnabled="{Binding HasSelectedWorker}" Click="OnCancelWorkerClick" />
+            </WrapPanel>
+          </StackPanel>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <!-- Bottom Status Bar -->
+    <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="10">
+      <TextBlock Grid.Column="0" Text="{Binding NoticeText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+      <Button Grid.Column="1" Content="Quit Viewer (F10)" Click="OnQuitClick" />
+    </Grid>
+  </Grid>
+</UserControl>

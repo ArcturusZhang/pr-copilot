@@ -1,0 +1,132 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PrCopilot.UI.ViewModels"
+        xmlns:views="using:PrCopilot.UI.Views"
+        x:Class="PrCopilot.UI.Views.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Title="{Binding WindowTitle}"
+        Width="1280"
+        Height="860"
+        MinWidth="920"
+        MinHeight="600"
+        WindowStartupLocation="CenterScreen">
+  <TabControl x:Name="MainTabs" SelectedIndex="{Binding SelectedTopTabIndex}" Margin="6">
+    <!-- Tab 0: GitHub Inbox -->
+    <TabItem Header="GitHub Inbox">
+      <Grid RowDefinitions="Auto,*">
+        <Border Grid.Row="0"
+                Classes="card"
+                Margin="12,8,12,0"
+                Background="#33D9534F"
+                BorderBrush="#D9534F"
+                IsVisible="{Binding HasInboxError}">
+          <TextBlock Text="{Binding InboxError}" Foreground="#E57373" TextWrapping="Wrap" />
+        </Border>
+
+        <Grid Grid.Row="1">
+          <Border IsVisible="{Binding HasActiveInbox}">
+            <views:InboxView x:Name="InboxDashboardView"
+                             DataContext="{Binding ActiveInbox}" />
+          </Border>
+          <ScrollViewer HorizontalAlignment="Stretch"
+                        VerticalAlignment="Stretch"
+                        IsVisible="{Binding ShowProfilePicker}">
+            <views:ProfilePickerView x:Name="InlineProfilePickerView"
+                                     DataContext="{Binding ProfilePicker}"
+                                     HorizontalAlignment="Center"
+                                     VerticalAlignment="Top" />
+          </ScrollViewer>
+        </Grid>
+      </Grid>
+    </TabItem>
+
+    <!-- Tab 1: My PRs (PR Monitor) -->
+    <TabItem Header="{Binding MyPrsTabHeader}">
+      <Grid RowDefinitions="Auto,Auto,*" Margin="12" RowSpacing="10">
+        <!-- PR Monitor Toolbar -->
+        <Border Grid.Row="0" Classes="card" Padding="10">
+          <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+            <Button x:Name="MonitorAllPrsButton"
+                    Grid.Column="0"
+                    Content="Monitor All My PRs"
+                    Classes="accent"
+                    IsEnabled="{Binding CanLaunchMonitor}"
+                    Click="OnMonitorAllPrsClick" />
+            <TextBox x:Name="PrTargetBox"
+                     Grid.Column="1"
+                     Text="{Binding PrTargetInput}"
+                     IsEnabled="{Binding CanLaunchMonitor}"
+                     Watermark="Optional PR URL or #number (e.g. https://github.com/owner/repo/pull/123)"
+                     KeyDown="OnPrTargetKeyDown" />
+            <Button x:Name="MonitorSinglePrButton"
+                    Grid.Column="2"
+                    Content="Monitor PR"
+                    IsEnabled="{Binding CanLaunchMonitor}"
+                    Click="OnMonitorSinglePrClick" />
+            <Button x:Name="RefreshMonitorsButton"
+                    Grid.Column="3"
+                    Content="Refresh Active"
+                    Click="OnRefreshMonitorsClick" />
+          </Grid>
+        </Border>
+
+        <!-- Launch status banner -->
+        <Border Grid.Row="1" Classes="card" Padding="8" IsVisible="{Binding HasMonitorLaunchStatus}">
+          <TextBlock Text="{Binding MonitorLaunchStatus}" TextWrapping="Wrap" />
+        </Border>
+
+        <!-- Empty state when no monitored PRs -->
+        <Border Grid.Row="2"
+                Classes="card"
+                Padding="28"
+                MaxWidth="640"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                IsVisible="{Binding HasNoMonitoredPrs}">
+          <StackPanel Spacing="10">
+            <TextBlock Text="No active PR monitors" FontSize="18" FontWeight="SemiBold" />
+            <TextBlock Classes="muted"
+                       TextWrapping="Wrap"
+                       Text="Click 'Monitor All My PRs' above, enter a PR URL/number, or run 'monitor the pr' in any Copilot CLI session. Active PR monitors will attach here automatically as sub-tabs." />
+          </StackPanel>
+        </Border>
+
+        <!-- Active PR monitors sub-tab layout -->
+        <Grid Grid.Row="2" RowDefinitions="Auto,*" RowSpacing="8" IsVisible="{Binding HasMonitoredPrs}">
+          <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+            <ListBox x:Name="MonitorTabsList"
+                     ItemsSource="{Binding MonitoredPrs}"
+                     SelectedItem="{Binding SelectedMonitorTab}"
+                     Background="Transparent"
+                     BorderThickness="0">
+              <ListBox.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <StackPanel Orientation="Horizontal" Spacing="6" />
+                </ItemsPanelTemplate>
+              </ListBox.ItemsPanel>
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:MonitorTabItem">
+                  <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding TabTitle}" VerticalAlignment="Center" FontWeight="SemiBold" />
+                    <Button Content="×"
+                            Padding="4,0"
+                            FontSize="12"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Tag="{Binding}"
+                            Click="OnCloseMonitorTabClick" />
+                  </StackPanel>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </ScrollViewer>
+
+          <Border Grid.Row="1" IsVisible="{Binding HasSelectedMonitor}">
+            <views:MonitorView x:Name="ActiveMonitorView"
+                               DataContext="{Binding SelectedMonitorTab.ViewModel}" />
+          </Border>
+        </Grid>
+      </Grid>
+    </TabItem>
+  </TabControl>
+</Window>

@@ -10,6 +10,21 @@ internal static class Program
     public static int Main(string[] args)
     {
         CleanupOldBinaries();
+
+        var options = UiLaunchOptions.Parse(args);
+        var instanceLock = UiSingleInstanceIpc.TryAcquireInstanceLock();
+        if (instanceLock == null)
+        {
+            var forwarded = UiSingleInstanceIpc.TryForward(UiActivationRequest.FromLaunchOptions(options));
+            if (forwarded)
+                return 0;
+
+            instanceLock = UiSingleInstanceIpc.TryAcquireInstanceLock();
+            if (instanceLock == null)
+                return 0;
+        }
+
+        App.SetSingleInstanceLock(instanceLock);
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 

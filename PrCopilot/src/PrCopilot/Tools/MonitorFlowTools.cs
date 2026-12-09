@@ -292,6 +292,7 @@ public class MonitorFlowTools
                 File.AppendAllText(kvp.Value.State.LogFile, line + Environment.NewLine);
             }
             catch { }
+            MonitorRegistry.Unregister(kvp.Value.State.LogFile);
             try
             {
                 kvp.Value.StopPermanently();
@@ -609,6 +610,29 @@ public class MonitorFlowTools
             {
                 DebugLogger.Log("PrMonitorStart", $"Fallback sync write of server PID file also failed: {fallbackEx}");
             }
+        }
+
+        // Register active monitor so the unified desktop UI discovers it automatically
+        try
+        {
+            MonitorRegistry.Register(new MonitorRegistryEntry
+            {
+                Key = MonitorRegistry.KeyForLogFile(state.LogFile),
+                PrNumber = state.PrNumber,
+                Owner = state.Owner,
+                Repo = state.Repo,
+                PrTitle = state.PrTitle,
+                PrUrl = state.PrUrl,
+                LogFile = state.LogFile,
+                TriggerFile = state.TriggerFile,
+                DebugFile = state.DebugLogFile,
+                ServerPid = Environment.ProcessId,
+                StartedAt = DateTimeOffset.UtcNow
+            });
+        }
+        catch (Exception ex)
+        {
+            DebugLogger.Log("PrMonitorStart", $"Failed to register active monitor: {ex.Message}");
         }
 
         // Launch viewer if not already running
@@ -1306,6 +1330,7 @@ public class MonitorFlowTools
                     File.AppendAllText(kvp.Value.State.LogFile, line + Environment.NewLine);
                 }
                 catch { }
+                MonitorRegistry.Unregister(kvp.Value.State.LogFile);
                 try
                 {
                     kvp.Value.StopPermanently();
@@ -1333,6 +1358,7 @@ public class MonitorFlowTools
                 File.AppendAllText(session.State.LogFile, line + Environment.NewLine);
             }
             catch { }
+            MonitorRegistry.Unregister(session.State.LogFile);
             session.StopPermanently();
             session.Dispose();
             return SerializeAction(new MonitorAction

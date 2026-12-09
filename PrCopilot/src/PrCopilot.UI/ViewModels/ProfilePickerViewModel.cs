@@ -175,7 +175,7 @@ internal sealed class ProfilePickerViewModel : ViewModelBase
         }
     }
 
-    private void RefreshProfiles(string selectDirectory)
+    public void RefreshDiscoveredProfiles(string? selectDirectory = null)
     {
         var discovered = _discoverProfiles();
         Profiles.Clear();
@@ -184,9 +184,20 @@ internal sealed class ProfilePickerViewModel : ViewModelBase
         OnPropertyChanged(nameof(HasProfiles));
         OnPropertyChanged(nameof(HasNoProfiles));
 
-        var match = Profiles.FirstOrDefault(p =>
-            string.Equals(p.ProfileDirectory, selectDirectory, StringComparison.OrdinalIgnoreCase));
-        if (match != null)
-            SelectedProfile = match;
+        if (!string.IsNullOrWhiteSpace(selectDirectory))
+        {
+            var match = Profiles.FirstOrDefault(p =>
+                string.Equals(p.ProfileDirectory, selectDirectory, StringComparison.OrdinalIgnoreCase));
+            if (match != null)
+            {
+                SelectedProfile = match;
+                return;
+            }
+        }
+
+        if (SelectedProfile == null && Profiles.Count > 0)
+            SelectedProfile = Profiles[0];
     }
+
+    private void RefreshProfiles(string selectDirectory) => RefreshDiscoveredProfiles(selectDirectory);
 }
