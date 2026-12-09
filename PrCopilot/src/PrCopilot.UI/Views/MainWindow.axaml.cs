@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using PrCopilot.UI.Services;
 using PrCopilot.UI.ViewModels;
 
 namespace PrCopilot.UI.Views;
@@ -30,6 +31,8 @@ internal sealed partial class MainWindow : Window
         DataContext = viewModel;
         InitializeComponent();
 
+        _viewModel.SetDialogHandlers(ShowClarificationDialogAsync, ShowConfirmDialogAsync, overwrite: false);
+
         InboxDashboardView.SwitchProfileRequested += _viewModel.SwitchInboxProfile;
         InboxDashboardView.QuitRequested += Close;
 
@@ -37,6 +40,20 @@ internal sealed partial class MainWindow : Window
         Opened += OnWindowOpened;
         Closed += OnWindowClosed;
     }
+
+    private Task<InboxClarificationResolution?> ShowClarificationDialogAsync(InboxClarificationPrompt prompt) =>
+        Dispatcher.UIThread.InvokeAsync(async () =>
+        {
+            var dialog = new ClarificationDialog(prompt);
+            return await dialog.ShowDialog<InboxClarificationResolution?>(this);
+        });
+
+    private Task<bool> ShowConfirmDialogAsync(string message) =>
+        Dispatcher.UIThread.InvokeAsync(async () =>
+        {
+            var dialog = new ConfirmDialog("Confirm Copilot Action", message, "Approve");
+            return await dialog.ShowDialog<bool>(this);
+        });
 
     public void HandleExternalActivation(UiActivationRequest request)
     {
@@ -102,6 +119,12 @@ internal sealed partial class MainWindow : Window
             }
             if (e.Key == Key.D2)
             {
+                _viewModel.SelectedTopTabIndex = MainWindowViewModel.EngageTabIndex;
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == Key.D3)
+            {
                 _viewModel.SelectedTopTabIndex = MainWindowViewModel.MyPrsTabIndex;
                 e.Handled = true;
                 return;
@@ -145,5 +168,11 @@ internal sealed partial class MainWindow : Window
     {
         if (sender is Button { Tag: MonitorTabItem tab })
             _viewModel.CloseMonitorTab(tab);
+    }
+
+    private void OnCloseEngageChatClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: EngageChatViewModel chat })
+            _viewModel.CloseEngageChat(chat);
     }
 }

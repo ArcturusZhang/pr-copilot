@@ -39,7 +39,8 @@ if ($IsWindows) {
 }
 
 $ExePath = Join-Path $InstallDir $exeName
-$UiExePath = Join-Path $InstallDir $uiExeName
+$UiDir = Join-Path $InstallDir "ui"
+$UiExePath = Join-Path $UiDir $uiExeName
 
 # Compute dev version from latest git tag
 git -C $RepoRoot fetch --tags --quiet 2>$null
@@ -72,12 +73,11 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 
+$uiStagingDir = Join-Path $StagingDir "ui"
 dotnet publish $uiCsprojPath `
     -c Release -r $rid --self-contained `
-    -p:PublishSingleFile=true `
-    -p:IncludeNativeLibrariesForSelfExtract=true `
     -p:Version=$devVersion `
-    -o $StagingDir --nologo -v quiet
+    -o $uiStagingDir --nologo -v quiet
 
 if ($LASTEXITCODE -ne 0) {
     Write-Error "PrCopilot.UI build failed."
@@ -86,6 +86,37 @@ if ($LASTEXITCODE -ne 0) {
 
 Write-Host "📂 Installing to $InstallDir..." -ForegroundColor Cyan
 New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+
+# Remove legacy root-level PrCopilot.UI binary if present so UiProcessLauncher picks up ui/PrCopilot.UI
+$legacyUiExe = Join-Path $InstallDir $uiExeName
+if (Test-Path $legacyUiExe) {
+    try {
+        Remove-Item $legacyUiExe -Force
+    } catch {
+        $n = 0
+        do {
+            $bak = Join-Path $InstallDir "PrCopilot.UI.old.$n$ext"
+            $n++
+        } while (Test-Path $bak)
+        Rename-Item $legacyUiExe $bak -Force
+    }
+}
+
+# Rename running PrCopilot.UI binary inside ui/ before copying new build
+if (Test-Path $UiExePath) {
+    $n = 0
+    do {
+        $bakUi = Join-Path $UiDir "PrCopilot.UI.old.$n$ext"
+        $n++
+    } while (Test-Path $bakUi)
+    try {
+        Rename-Item $UiExePath $bakUi -Force
+        Write-Host "  Renamed ui\$uiExeName → ui\$(Split-Path $bakUi -Leaf)" -ForegroundColor DarkGray
+    } catch {
+        Write-Warning "Could not rename existing ui\$uiExeName. Close PrCopilot.UI and retry."
+        exit 1
+    }
+}
 
 # Rename every existing staged file (exe, pdb, etc.) with next available .old.N suffix before
 # copying. Windows allows renaming a file a running process still has open (e.g. a loaded pdb)

@@ -22,6 +22,7 @@
     <PackageReference Include="Avalonia.Desktop" Version="11.3.23" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.23" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.23" />
+    <PackageReference Include="GitHub.Copilot.SDK" Version="1.0.31" />
   </ItemGroup>
 
   <ItemGroup>

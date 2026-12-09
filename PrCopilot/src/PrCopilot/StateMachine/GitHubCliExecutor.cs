@@ -224,7 +224,7 @@ public static class GitHubCliExecutor
         return (true, $"Empty commit {newSha[..7]} pushed to {branch}");
     }
 
-    private static async Task<(bool success, string output)> RunGhAsync(string arguments)
+    internal static async Task<(bool success, string output)> RunGhAsync(string arguments)
     {
         DebugLogger.Log("GhCli", $"Running: gh {arguments}");
         try

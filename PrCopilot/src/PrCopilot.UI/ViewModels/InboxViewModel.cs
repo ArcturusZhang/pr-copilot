@@ -7,6 +7,7 @@ using System.Globalization;
 using Avalonia.Media;
 using Avalonia.Threading;
 using PrCopilot.Inbox;
+using PrCopilot.UI.Services;
 using PrCopilot.Viewer;
 
 namespace PrCopilot.UI.ViewModels;
@@ -21,11 +22,18 @@ internal sealed class InboxViewModel : ViewModelBase, IDisposable
     private readonly InboxViewerRpc _rpc;
     private readonly IDisposable? _viewerLock;
     private readonly Func<DateTimeOffset> _utcNow;
-    private readonly Func<string, string?, CancellationToken, Task> _startManager;
+    private readonly Func<string, string?, CancellationToken, Task>? _customStartManager;
     private readonly Func<string, bool> _isManagerRunning;
+    private readonly ICopilotSdkService? _sdkService;
+    private readonly Action<InboxEngagement>? _onOpenEngagementChat;
+    private readonly Func<InboxClarificationPrompt, Task<InboxClarificationResolution?>>? _onClarificationNeeded;
+    private readonly Action<Action> _dispatch;
+    private InProcessInboxManagerHost? _inProcessManager;
     private bool _replacingRows;
     private bool _refreshRequested;
     private bool _startingManager;
+    private bool _isManagerLogExpanded;
+    private CopilotModelOption? _selectedModel;
     private string _activity = "";
     private InboxRowViewModel? _selectedRow;
     private int _selectedViewIndex;
@@ -46,16 +54,26 @@ internal sealed class InboxViewModel : ViewModelBase, IDisposable
         Action<Action>? dispatch = null,
         Func<DateTimeOffset>? utcNow = null,
         Func<string, string?, CancellationToken, Task>? startManager = null,
-        Func<string, bool>? isManagerRunning = null)
+        Func<string, bool>? isManagerRunning = null,
+        ICopilotSdkService? sdkService = null,
+        Action<InboxEngagement>? onOpenEngagementChat = null,
+        Func<InboxClarificationPrompt, Task<InboxClarificationResolution?>>? onClarificationNeeded = null)
     {
         ProfileDirectory = profileDirectory;
         _viewerLock = viewerLock;
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
-        _startManager = startManager ?? ((profile, host, ct) => InboxManagerLauncher.LaunchAsync(profile, host, showViewer: false, ct));
+        _customStartManager = startManager;
         _isManagerRunning = isManagerRunning ?? InboxManagerLauncher.IsManagerRunning;
-        _rpc = new InboxViewerRpc(send, dispatch ?? (action => Dispatcher.UIThread.Post(action)));
+        _sdkService = sdkService;
+        _onOpenEngagementChat = onOpenEngagementChat;
+        _onClarificationNeeded = onClarificationNeeded;
+        _dispatch = dispatch ?? (action => Dispatcher.UIThread.Post(action));
+        _rpc = new InboxViewerRpc(send, _dispatch);
         _selectedViewIndex = IndexOfView(_model.Query.View);
         _pageSizeText = _model.Query.Limit.ToString(CultureInfo.InvariantCulture);
+
+        AvailableModels.Add(new CopilotModelOption("", "Default model"));
+        _selectedModel = AvailableModels[0];
         Render();
     }
 
@@ -65,7 +83,31 @@ internal sealed class InboxViewModel : ViewModelBase, IDisposable
     public InboxViewerModel Model => _model;
     public IReadOnlyList<InboxViewOption> Views => InboxViewOption.All;
     public ObservableCollection<InboxRowViewModel> Rows { get; } = [];
+    public ObservableCollection<CopilotModelOption> AvailableModels { get; } = [];
+    public ObservableCollection<string> ManagerLogLines { get; } = [];
     public Task PendingRpc => _rpc.Pending;
+    public bool IsOwningInProcessManager => _inProcessManager?.IsOwningManager == true;
+
+    public CopilotModelOption? SelectedModel
+    {
+        get => _selectedModel;
+        set => SetProperty(ref _selectedModel, value);
+    }
+
+    public string? SelectedModelId =>
+        string.IsNullOrWhiteSpace(_selectedModel?.Id) ? null : _selectedModel.Id;
+
+    public bool IsManagerLogExpanded
+    {
+        get => _isManagerLogExpanded;
+        set
+        {
+            if (SetProperty(ref _isManagerLogExpanded, value))
+                OnPropertyChanged(nameof(ManagerLogToggleText));
+        }
+    }
+
+    public string ManagerLogToggleText => _isManagerLogExpanded ? "Hide Manager Log" : "Manager Log";
 
     public string WindowTitle => $"GitHub Inbox — {Path.GetFileName(ProfileDirectory)}";
 
@@ -221,12 +263,55 @@ internal sealed class InboxViewModel : ViewModelBase, IDisposable
 
     public void RefreshManager() => SendAction(new InboxRpcRequest { Operation = InboxRpcOperation.Refresh });
 
+    public async Task LoadModelsAsync(CancellationToken cancellationToken = default)
+    {
+        if (_sdkService == null || _disposed)
+            return;
+        try
+        {
+            var models = await _sdkService.GetModelsAsync(forceRefresh: false, cancellationToken).ConfigureAwait(false);
+            _dispatch(() =>
+            {
+                if (_disposed)
+                    return;
+                var currentId = SelectedModelId;
+                AvailableModels.Clear();
+                AvailableModels.Add(new CopilotModelOption("", "Default model"));
+                foreach (var model in models)
+                    AvailableModels.Add(model);
+                SelectedModel = AvailableModels.FirstOrDefault(m =>
+                    string.Equals(m.Id, currentId ?? "", StringComparison.OrdinalIgnoreCase)) ?? AvailableModels[0];
+            });
+        }
+        catch (Exception ex)
+        {
+            AppendManagerLog($"Could not load Copilot models (using default): {ex.Message}");
+        }
+    }
+
+    public void ToggleManagerLog() => IsManagerLogExpanded = !IsManagerLogExpanded;
+
+    public void AppendManagerLog(string message)
+    {
+        var line = $"[{DateTime.Now:HH:mm:ss}] {InboxViewerDisplay.Sanitize(message)}";
+        _dispatch(() =>
+        {
+            if (_disposed)
+                return;
+            ManagerLogLines.Add(line);
+            while (ManagerLogLines.Count > 500)
+                ManagerLogLines.RemoveAt(0);
+        });
+    }
+
     public async Task StartManagerAsync(CancellationToken cancellationToken = default)
     {
         if (_disposed || _startingManager)
             return;
 
-        if ((_model.IsConnected && _model.Snapshot is { IsRunning: true }) || _isManagerRunning(ProfileDirectory))
+        if ((_model.IsConnected && _model.Snapshot is { IsRunning: true }) ||
+            IsOwningInProcessManager ||
+            _isManagerRunning(ProfileDirectory))
         {
             _model.Notice = "An inbox manager is already running for this profile. Refreshing snapshot...";
             Render();
@@ -235,26 +320,58 @@ internal sealed class InboxViewModel : ViewModelBase, IDisposable
         }
 
         _startingManager = true;
-        _model.Notice = "Launching interactive Copilot CLI inbox manager...";
+        _model.Notice = _customStartManager == null && _sdkService != null
+            ? "Starting in-process inbox manager..."
+            : "Launching interactive Copilot CLI inbox manager...";
         Render();
 
         try
         {
-            var host = _model.Snapshot?.Account.Host;
-            await Task.Run(() => _startManager(ProfileDirectory, host, cancellationToken), cancellationToken);
-            if (_disposed)
-                return;
-            _model.Notice = "Inbox manager session launched. Waiting for it to connect...";
+            if (_customStartManager != null)
+            {
+                var host = _model.Snapshot?.Account.Host;
+                await Task.Run(() => _customStartManager(ProfileDirectory, host, cancellationToken), cancellationToken);
+                if (_disposed)
+                    return;
+                _model.Notice = "Inbox manager session launched. Waiting for it to connect...";
+            }
+            else if (_sdkService != null)
+            {
+                _inProcessManager ??= new InProcessInboxManagerHost(
+                    ProfileDirectory,
+                    _sdkService,
+                    () => SelectedModelId,
+                    AppendManagerLog,
+                    engagement => _dispatch(() => _onOpenEngagementChat?.Invoke(engagement)),
+                    _onClarificationNeeded);
+
+                var owned = await _inProcessManager.StartAsync(cancellationToken);
+                if (_disposed)
+                    return;
+                _model.Notice = owned
+                    ? "In-process inbox manager running (Copilot SDK triage active)."
+                    : "Connected to existing inbox manager.";
+            }
+            else
+            {
+                var host = _model.Snapshot?.Account.Host;
+                await Task.Run(() => InboxManagerLauncher.LaunchAsync(ProfileDirectory, host, showViewer: false, cancellationToken), cancellationToken);
+                if (_disposed)
+                    return;
+                _model.Notice = "Inbox manager session launched. Waiting for it to connect...";
+            }
+
             Render();
             RequestSnapshot();
         }
         catch (OperationCanceledException)
         {
         }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException or PlatformNotSupportedException)
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException or PlatformNotSupportedException or InboxGitHubException)
         {
             if (_disposed)
                 return;
+            AppendManagerLog($"Start manager failed: {ex.Message}");
             _model.Notice = $"Could not start inbox manager: {ex.Message}";
             Render();
             RaiseAlert("Could not start inbox manager", InboxViewerDisplay.Sanitize(_model.Notice, multiline: true));
@@ -267,7 +384,65 @@ internal sealed class InboxViewModel : ViewModelBase, IDisposable
         }
     }
 
-    public void StopMonitorConfirmed() => SendAction(new InboxRpcRequest { Operation = InboxRpcOperation.Stop });
+    public async void StopMonitorConfirmed()
+    {
+        if (_inProcessManager is { IsOwningManager: true })
+        {
+            try
+            {
+                await _inProcessManager.StopAsync();
+                if (_disposed)
+                    return;
+                _model.Notice = "Stopped in-process inbox manager; queue preserved.";
+                Render();
+                RequestSnapshot();
+            }
+            catch (Exception ex)
+            {
+                if (!_disposed)
+                    RaiseAlert("Stop failed", InboxViewerDisplay.Sanitize(ex.Message));
+            }
+            return;
+        }
+
+        SendAction(new InboxRpcRequest { Operation = InboxRpcOperation.Stop });
+    }
+
+    public void OpenSelectedWorkerInTerminal(InboxQueueRow target)
+    {
+        if (target.ActiveEngagementId == null)
+        {
+            RaiseAlert("No current worker", InboxViewerDisplay.Identity(target) +
+                "\n\nNo active worker exists yet. Engage the item first.");
+            return;
+        }
+
+        SendOperation(InboxViewerModel.WorkerRequest(target, InboxRpcOperation.GetEngagement), response =>
+        {
+            if (response.Engagement is not { } engagement)
+            {
+                RaiseAlert("Invalid worker response", "The manager returned no engagement details.");
+                return;
+            }
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var optionsPath = Path.Combine(ProfileDirectory, "options.json");
+                    var options = File.Exists(optionsPath)
+                        ? InboxJson.Deserialize<InboxOptions>(await File.ReadAllTextAsync(optionsPath))
+                        : new InboxOptions();
+                    var launcher = new CopilotInboxWorkerLauncher(options.WorkerCommand, options.EffectiveReviewSkill, options.EffectiveRepoSkill);
+                    await launcher.LaunchAsync(engagement, CancellationToken.None);
+                    AppendManagerLog($"Opened engagement {engagement.Id} in external terminal.");
+                }
+                catch (Exception ex)
+                {
+                    _dispatch(() => RaiseAlert("Terminal fallback failed", InboxViewerDisplay.Sanitize(ex.Message)));
+                }
+            });
+        });
+    }
 
     public void SendAction(InboxRpcRequest request) => SendOperation(request, response =>
     {
@@ -390,6 +565,12 @@ internal sealed class InboxViewModel : ViewModelBase, IDisposable
         if (_disposed)
             return;
         _disposed = true;
+        if (_inProcessManager != null)
+        {
+            try { _inProcessManager.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(5)); }
+            catch { }
+            _inProcessManager = null;
+        }
         _rpc.Dispose();
         _viewerLock?.Dispose();
     }
@@ -485,6 +666,7 @@ internal sealed class InboxViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(HasSelection));
         OnPropertyChanged(nameof(HasSelectedWorker));
         OnPropertyChanged(nameof(CanEngageSelected));
+        OnPropertyChanged(nameof(IsOwningInProcessManager));
         OnPropertyChanged(nameof(IsStartManagerVisible));
         OnPropertyChanged(nameof(CanStartManager));
         OnPropertyChanged(nameof(StartManagerButtonText));

@@ -3,7 +3,7 @@
              xmlns:vm="using:PrCopilot.UI.ViewModels"
              x:Class="PrCopilot.UI.Views.InboxView"
              x:DataType="vm:InboxViewModel">
-  <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="12" RowSpacing="10">
+  <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" Margin="12" RowSpacing="10">
     <!-- Top Health & Global Actions -->
     <Border Grid.Row="0" Classes="card">
       <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
@@ -16,6 +16,11 @@
                    FontSize="12"
                    VerticalAlignment="Center" />
         <WrapPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top" ItemSpacing="6" LineSpacing="6">
+          <ComboBox x:Name="ModelCombo"
+                    Width="190"
+                    ItemsSource="{Binding AvailableModels}"
+                    SelectedItem="{Binding SelectedModel}"
+                    ToolTip.Tip="Copilot model for in-app triage and Engage chats" />
           <Button x:Name="StartManagerButton"
                   Content="{Binding StartManagerButtonText}"
                   Classes="accent"
@@ -28,6 +33,7 @@
           <Button Content="All History (F9)" Click="OnAllHistoryClick" />
           <Button Content="Inspect Engagement..." Click="OnInspectEngagementIdClick" />
           <Button Content="Stop Monitor" Click="OnStopMonitorClick" />
+          <Button Content="{Binding ManagerLogToggleText}" Click="OnToggleManagerLogClick" />
           <Button Content="Help (F1)" Click="OnHelpClick" />
         </WrapPanel>
       </Grid>
@@ -134,6 +140,7 @@
             <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6">
               <Button Content="Inspect Worker (F6)" IsEnabled="{Binding HasSelectedWorker}" Click="OnInspectWorkerClick" />
               <Button Content="Resume Worker..." IsEnabled="{Binding HasSelectedWorker}" Click="OnResumeWorkerClick" />
+              <Button Content="Open in Terminal" IsEnabled="{Binding HasSelectedWorker}" Click="OnOpenWorkerTerminalClick" />
               <Button Content="Cancel Engagement..." IsEnabled="{Binding HasSelectedWorker}" Click="OnCancelWorkerClick" />
             </WrapPanel>
           </StackPanel>
@@ -141,8 +148,19 @@
       </Border>
     </Grid>
 
+    <!-- Collapsible Manager Activity Log -->
+    <Border Grid.Row="3" Classes="card" Height="150" Padding="8" IsVisible="{Binding IsManagerLogExpanded}">
+      <Grid RowDefinitions="Auto,*" RowSpacing="4">
+        <TextBlock Grid.Row="0" Classes="section-title" Text="In-Process Manager &amp; Triage Activity" />
+        <ListBox Grid.Row="1"
+                 ItemsSource="{Binding ManagerLogLines}"
+                 FontFamily="Cascadia Mono, Consolas, Menlo, monospace"
+                 FontSize="11" />
+      </Grid>
+    </Border>
+
     <!-- Bottom Status Bar -->
-    <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="10">
+    <Grid Grid.Row="4" ColumnDefinitions="*,Auto" ColumnSpacing="10">
       <TextBlock Grid.Column="0" Text="{Binding NoticeText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
       <Button Grid.Column="1" Content="Quit Viewer (F10)" Click="OnQuitClick" />
     </Grid>

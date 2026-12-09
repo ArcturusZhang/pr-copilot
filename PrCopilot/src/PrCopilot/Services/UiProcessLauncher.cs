@@ -11,36 +11,50 @@ internal static class UiProcessLauncher
     public static ProcessStartInfo CreateStartInfo(IEnumerable<string> arguments, string? baseDirectory = null)
     {
         var directory = baseDirectory ?? AppContext.BaseDirectory;
-        var executable = Path.Combine(directory, ExecutableName);
-        if (File.Exists(executable))
+        var executableCandidates = new[]
         {
-            var start = new ProcessStartInfo
+            Path.Combine(directory, ExecutableName),
+            Path.Combine(directory, "ui", ExecutableName)
+        };
+        foreach (var executable in executableCandidates)
+        {
+            if (File.Exists(executable))
             {
-                FileName = executable,
-                UseShellExecute = false
-            };
-            foreach (var argument in arguments)
-                start.ArgumentList.Add(argument);
-            return start;
+                var start = new ProcessStartInfo
+                {
+                    FileName = executable,
+                    UseShellExecute = false
+                };
+                foreach (var argument in arguments)
+                    start.ArgumentList.Add(argument);
+                return start;
+            }
         }
 
-        var dllPath = Path.Combine(directory, "PrCopilot.UI.dll");
-        if (File.Exists(dllPath))
+        var dllCandidates = new[]
         {
-            var start = new ProcessStartInfo
+            Path.Combine(directory, "PrCopilot.UI.dll"),
+            Path.Combine(directory, "ui", "PrCopilot.UI.dll")
+        };
+        foreach (var dllPath in dllCandidates)
+        {
+            if (File.Exists(dllPath))
             {
-                FileName = "dotnet",
-                UseShellExecute = false
-            };
-            start.ArgumentList.Add(dllPath);
-            foreach (var argument in arguments)
-                start.ArgumentList.Add(argument);
-            return start;
+                var start = new ProcessStartInfo
+                {
+                    FileName = "dotnet",
+                    UseShellExecute = false
+                };
+                start.ArgumentList.Add(dllPath);
+                foreach (var argument in arguments)
+                    start.ArgumentList.Add(argument);
+                return start;
+            }
         }
 
         throw new FileNotFoundException(
             $"Build or install {ExecutableName} alongside PrCopilot before launching the desktop dashboard.",
-            executable);
+            executableCandidates[0]);
     }
 
     public static void Launch(IEnumerable<string> arguments, Func<ProcessStartInfo, Process?>? startProcess = null,

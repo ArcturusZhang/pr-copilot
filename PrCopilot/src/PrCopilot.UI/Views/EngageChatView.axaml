@@ -1,0 +1,76 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:PrCopilot.UI.ViewModels"
+             x:Class="PrCopilot.UI.Views.EngageChatView"
+             x:DataType="vm:EngageChatViewModel">
+  <Grid RowDefinitions="Auto,*,Auto,Auto" Margin="12" RowSpacing="10">
+    <!-- Engagement Header & Lifecycle Controls -->
+    <Border Grid.Row="0" Classes="card" Padding="10">
+      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+        <Border Grid.Column="0" Classes="pill" Background="{Binding WorkerStatusBrush}">
+          <TextBlock Classes="pill-text" Text="{Binding WorkerStatusText}" />
+        </Border>
+        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+          <TextBlock Text="{Binding TitleSummary}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+          <TextBlock Text="{Binding StatusText}" Classes="muted" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+        <WrapPanel Grid.Column="2" Orientation="Horizontal" ItemSpacing="6" LineSpacing="6">
+          <Button Content="Open Source" IsEnabled="{Binding HasSourceUrl}" Click="OnOpenSourceClick" />
+          <Button Content="Mark Completed" Click="OnMarkCompletedClick" />
+          <Button Content="Waiting External" Click="OnMarkWaitingClick" />
+          <Button Content="No Action Needed" Click="OnMarkNoActionClick" />
+          <Button Content="Open in Terminal" Click="OnOpenTerminalClick" />
+        </WrapPanel>
+      </Grid>
+    </Border>
+
+    <!-- Streaming Conversation Transcript -->
+    <Border Grid.Row="1" Classes="card" Padding="8">
+      <ScrollViewer x:Name="ChatScroller">
+        <ItemsControl ItemsSource="{Binding Messages}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:ChatMessageViewModel">
+              <Border Classes="card" Margin="0,4" Padding="10">
+                <StackPanel Spacing="4">
+                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                    <Border Grid.Column="0" Classes="pill" Background="{Binding RoleBrush}">
+                      <TextBlock Classes="pill-text" Text="{Binding Role}" />
+                    </Border>
+                    <TextBlock Grid.Column="1" Text="{Binding TimestampText}" Classes="muted" VerticalAlignment="Center" />
+                  </Grid>
+                  <SelectableTextBlock Text="{Binding Content}" TextWrapping="Wrap" />
+                </StackPanel>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+    </Border>
+
+    <!-- Progress bar when streaming -->
+    <ProgressBar Grid.Row="2" IsIndeterminate="True" Height="4" IsVisible="{Binding IsBusy}" />
+
+    <!-- Chat Input Bar -->
+    <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+      <TextBox x:Name="InputBox"
+               Grid.Column="0"
+               Text="{Binding InputText}"
+               Watermark="Reply to Copilot, refine drafts, or explicitly approve posting (Enter to send, Shift+Enter for newline)"
+               AcceptsReturn="True"
+               TextWrapping="Wrap"
+               MaxHeight="100"
+               IsEnabled="{Binding CanSend}"
+               KeyDown="OnInputKeyDown" />
+      <Button Grid.Column="1"
+              Content="Stop"
+              IsVisible="{Binding IsBusy}"
+              Click="OnAbortClick" />
+      <Button Grid.Column="2"
+              Content="Send"
+              Classes="accent"
+              MinWidth="90"
+              IsEnabled="{Binding CanSend}"
+              Click="OnSendClick" />
+    </Grid>
+  </Grid>
+</UserControl>

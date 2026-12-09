@@ -154,6 +154,15 @@ internal sealed partial class InboxView : UserControl
 
     private void OnSwitchProfileClick(object? sender, RoutedEventArgs e) => SwitchProfileRequested?.Invoke();
 
+    private void OnToggleManagerLogClick(object? sender, RoutedEventArgs e) =>
+        (DataContext as InboxViewModel)?.ToggleManagerLog();
+
+    private void OnOpenWorkerTerminalClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is InboxViewModel vm)
+            WithSelection(vm.OpenSelectedWorkerInTerminal);
+    }
+
     private async void OnSyncHealthClick(object? sender, RoutedEventArgs e)
     {
         if (DataContext is InboxViewModel vm)

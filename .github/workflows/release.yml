@@ -58,10 +58,8 @@ jobs:
             -c Release `
             -r ${{ matrix.rid }} `
             --self-contained `
-            -p:PublishSingleFile=true `
-            -p:IncludeNativeLibrariesForSelfExtract=true `
             -p:Version=${{ steps.version.outputs.VERSION }} `
-            -o publish/${{ matrix.rid }}
+            -o publish/${{ matrix.rid }}/ui
 
       - name: Package
         shell: pwsh

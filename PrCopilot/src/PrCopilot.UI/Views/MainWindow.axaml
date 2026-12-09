@@ -5,10 +5,10 @@
         x:Class="PrCopilot.UI.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="{Binding WindowTitle}"
-        Width="1280"
+        Width="1320"
         Height="860"
-        MinWidth="920"
-        MinHeight="600"
+        MinWidth="960"
+        MinHeight="620"
         WindowStartupLocation="CenterScreen">
   <TabControl x:Name="MainTabs" SelectedIndex="{Binding SelectedTopTabIndex}" Margin="6">
     <!-- Tab 0: GitHub Inbox -->
@@ -40,7 +40,66 @@
       </Grid>
     </TabItem>
 
-    <!-- Tab 1: My PRs (PR Monitor) -->
+    <!-- Tab 1: Engage Chats -->
+    <TabItem Header="{Binding EngageTabHeader}">
+      <Grid Margin="12">
+        <Border Classes="card"
+                Padding="28"
+                MaxWidth="640"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                IsVisible="{Binding HasNoEngageChats}">
+          <StackPanel Spacing="10">
+            <TextBlock Text="No active Engage chats" FontSize="18" FontWeight="SemiBold" />
+            <TextBlock Classes="muted"
+                       TextWrapping="Wrap"
+                       Text="Select an item in GitHub Inbox and click Engage to start an interactive Copilot review/discussion chat right here in PrCopilot.UI without opening a terminal." />
+          </StackPanel>
+        </Border>
+
+        <Grid ColumnDefinitions="280,6,*" IsVisible="{Binding HasEngageChats}">
+          <Border Grid.Column="0" Classes="card" Padding="8">
+            <Grid RowDefinitions="Auto,*" RowSpacing="6">
+              <TextBlock Grid.Row="0" Classes="section-title" Text="Active Engagements" Margin="4,0,0,2" />
+              <ListBox x:Name="EngageChatsList"
+                       Grid.Row="1"
+                       ItemsSource="{Binding EngageChats}"
+                       SelectedItem="{Binding SelectedEngageChat}">
+                <ListBox.ItemTemplate>
+                  <DataTemplate x:DataType="vm:EngageChatViewModel">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="2,4">
+                      <StackPanel Grid.Column="0" Spacing="3">
+                        <TextBlock Text="{Binding TabTitle}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <Border Classes="pill" Background="{Binding WorkerStatusBrush}" HorizontalAlignment="Left">
+                          <TextBlock Classes="pill-text" Text="{Binding WorkerStatusText}" />
+                        </Border>
+                      </StackPanel>
+                      <Button Grid.Column="1"
+                              Content="×"
+                              Padding="6,2"
+                              Background="Transparent"
+                              BorderThickness="0"
+                              VerticalAlignment="Top"
+                              Tag="{Binding}"
+                              Click="OnCloseEngageChatClick" />
+                    </Grid>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+            </Grid>
+          </Border>
+
+          <GridSplitter Grid.Column="1" Background="Transparent" ResizeDirection="Columns" />
+
+          <Border Grid.Column="2" IsVisible="{Binding HasSelectedEngageChat}">
+            <views:EngageChatView x:Name="ActiveEngageChatView"
+                                  DataContext="{Binding SelectedEngageChat}" />
+          </Border>
+        </Grid>
+      </Grid>
+    </TabItem>
+
+    <!-- Tab 2: My PRs (Master-Detail Two-Column Layout) -->
     <TabItem Header="{Binding MyPrsTabHeader}">
       <Grid RowDefinitions="Auto,Auto,*" Margin="12" RowSpacing="10">
         <!-- PR Monitor Toolbar -->
@@ -56,7 +115,7 @@
                      Grid.Column="1"
                      Text="{Binding PrTargetInput}"
                      IsEnabled="{Binding CanLaunchMonitor}"
-                     Watermark="Optional PR URL or #number (e.g. https://github.com/owner/repo/pull/123)"
+                     Watermark="PR URL (https://github.com/owner/repo/pull/123), owner/repo#123, or #123"
                      KeyDown="OnPrTargetKeyDown" />
             <Button x:Name="MonitorSinglePrButton"
                     Grid.Column="2"
@@ -70,7 +129,7 @@
           </Grid>
         </Border>
 
-        <!-- Launch status banner -->
+        <!-- Status banner -->
         <Border Grid.Row="1" Classes="card" Padding="8" IsVisible="{Binding HasMonitorLaunchStatus}">
           <TextBlock Text="{Binding MonitorLaunchStatus}" TextWrapping="Wrap" />
         </Border>
@@ -87,44 +146,73 @@
             <TextBlock Text="No active PR monitors" FontSize="18" FontWeight="SemiBold" />
             <TextBlock Classes="muted"
                        TextWrapping="Wrap"
-                       Text="Click 'Monitor All My PRs' above, enter a PR URL/number, or run 'monitor the pr' in any Copilot CLI session. Active PR monitors will attach here automatically as sub-tabs." />
+                       Text="Click 'Monitor All My PRs' above or enter a PR URL / owner/repo#123 to monitor pull requests right inside PrCopilot.UI (zero terminal popups). External CLI monitors also appear here automatically." />
           </StackPanel>
         </Border>
 
-        <!-- Active PR monitors sub-tab layout -->
-        <Grid Grid.Row="2" RowDefinitions="Auto,*" RowSpacing="8" IsVisible="{Binding HasMonitoredPrs}">
-          <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-            <ListBox x:Name="MonitorTabsList"
-                     ItemsSource="{Binding MonitoredPrs}"
-                     SelectedItem="{Binding SelectedMonitorTab}"
-                     Background="Transparent"
-                     BorderThickness="0">
-              <ListBox.ItemsPanel>
-                <ItemsPanelTemplate>
-                  <StackPanel Orientation="Horizontal" Spacing="6" />
-                </ItemsPanelTemplate>
-              </ListBox.ItemsPanel>
-              <ListBox.ItemTemplate>
-                <DataTemplate x:DataType="vm:MonitorTabItem">
-                  <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding TabTitle}" VerticalAlignment="Center" FontWeight="SemiBold" />
-                    <Button Content="×"
-                            Padding="4,0"
-                            FontSize="12"
-                            Background="Transparent"
-                            BorderThickness="0"
-                            Tag="{Binding}"
-                            Click="OnCloseMonitorTabClick" />
-                  </StackPanel>
-                </DataTemplate>
-              </ListBox.ItemTemplate>
-            </ListBox>
-          </ScrollViewer>
-
-          <Border Grid.Row="1" IsVisible="{Binding HasSelectedMonitor}">
-            <views:MonitorView x:Name="ActiveMonitorView"
-                               DataContext="{Binding SelectedMonitorTab.ViewModel}" />
+        <!-- Master-Detail Two-Column Layout (Left: PR List, Right: Selected PR Details) -->
+        <Grid Grid.Row="2" ColumnDefinitions="340,6,*" IsVisible="{Binding HasMonitoredPrs}">
+          <!-- Left Column: Vertical Scrollable PR List -->
+          <Border Grid.Column="0" Classes="card" Padding="8">
+            <Grid RowDefinitions="Auto,*" RowSpacing="6">
+              <TextBlock Grid.Row="0" Classes="section-title" Text="Monitored Pull Requests" Margin="4,0,0,2" />
+              <ListBox x:Name="MonitorTabsList"
+                       Grid.Row="1"
+                       ItemsSource="{Binding MonitoredPrs}"
+                       SelectedItem="{Binding SelectedMonitorTab}">
+                <ListBox.ItemTemplate>
+                  <DataTemplate x:DataType="vm:MonitorTabItem">
+                    <Border Padding="8,6" CornerRadius="6" Margin="0,2">
+                      <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="6" RowSpacing="3">
+                        <TextBlock Grid.Row="0" Grid.Column="0"
+                                   Text="{Binding PrTitle}"
+                                   FontWeight="SemiBold"
+                                   TextTrimming="CharacterEllipsis" />
+                        <Button Grid.Row="0" Grid.Column="1"
+                                Content="×"
+                                Padding="6,0"
+                                FontSize="13"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                VerticalAlignment="Top"
+                                Tag="{Binding}"
+                                Click="OnCloseMonitorTabClick" />
+                        <Grid Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                          <TextBlock Grid.Column="0"
+                                     Text="{Binding RepoAndNumber}"
+                                     Classes="muted"
+                                     TextTrimming="CharacterEllipsis"
+                                     VerticalAlignment="Center" />
+                          <Border Grid.Column="1" Classes="pill" Background="{Binding StatusBadgeBrush}">
+                            <TextBlock Classes="pill-text" Text="{Binding StatusBadgeText}" />
+                          </Border>
+                        </Grid>
+                        <TextBlock Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2"
+                                   Text="{Binding StatusSummaryText}"
+                                   Classes="muted"
+                                   FontSize="11"
+                                   TextTrimming="CharacterEllipsis" />
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+            </Grid>
           </Border>
+
+          <GridSplitter Grid.Column="1" Background="Transparent" ResizeDirection="Columns" />
+
+          <!-- Right Column: Selected PR Monitor Details -->
+          <Grid Grid.Column="2">
+            <Border IsVisible="{Binding IsSelectedMonitorInProcess}">
+              <views:InProcessPrMonitorView x:Name="ActiveInProcessMonitorView"
+                                            DataContext="{Binding SelectedInProcessMonitor}" />
+            </Border>
+            <Border IsVisible="{Binding IsSelectedMonitorExternal}">
+              <views:MonitorView x:Name="ActiveMonitorView"
+                                 DataContext="{Binding SelectedExternalMonitor}" />
+            </Border>
+          </Grid>
         </Grid>
       </Grid>
     </TabItem>

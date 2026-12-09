@@ -88,6 +88,16 @@ public class InboxLauncherTests
         var exeStart = InboxDashboardLauncher.CreateStartInfo(profile, workspace.DirectoryPath);
         Assert.Equal(exe, exeStart.FileName);
         Assert.Equal(["--profile", profile], exeStart.ArgumentList);
+
+        File.Delete(exe);
+        File.Delete(dll);
+        var uiSubDir = Path.Combine(workspace.DirectoryPath, "ui");
+        Directory.CreateDirectory(uiSubDir);
+        var subExe = Path.Combine(uiSubDir, OperatingSystem.IsWindows() ? "PrCopilot.UI.exe" : "PrCopilot.UI");
+        File.WriteAllText(subExe, "");
+        var subExeStart = InboxDashboardLauncher.CreateStartInfo(profile, workspace.DirectoryPath);
+        Assert.Equal(subExe, subExeStart.FileName);
+        Assert.Equal(["--profile", profile], subExeStart.ArgumentList);
     }
 
     [Theory]

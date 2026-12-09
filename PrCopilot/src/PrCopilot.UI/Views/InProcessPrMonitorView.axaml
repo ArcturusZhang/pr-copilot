@@ -1,0 +1,155 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:PrCopilot.UI.ViewModels"
+             x:Class="PrCopilot.UI.Views.InProcessPrMonitorView"
+             x:DataType="vm:InProcessPrMonitorViewModel">
+  <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="10">
+    <!-- PR Header + Controls -->
+    <Border Grid.Row="0" Classes="card" Padding="10">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+        <StackPanel Grid.Column="0" Spacing="2">
+          <Button Classes="link-btn"
+                  Content="{Binding HeaderText}"
+                  FontSize="15"
+                  FontWeight="SemiBold"
+                  IsEnabled="{Binding HasPrUrl}"
+                  Click="OnHeaderClick" />
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <TextBlock Text="{Binding RepoAndNumber}" Classes="muted" />
+            <TextBlock Text="{Binding BranchInfo}" Classes="muted" />
+            <TextBlock Text="{Binding UpdatedText}" Classes="muted" />
+          </StackPanel>
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+          <ToggleSwitch Content="Auto Mode" IsChecked="{Binding AutoMode}" OnContent="Auto On" OffContent="Auto Off" />
+          <Button Content="Check Now" Classes="accent" IsEnabled="{Binding CanCheckNow}" Click="OnCheckNowClick" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <!-- Native Terminal-State Action Card -->
+    <Border Grid.Row="1"
+            Classes="card"
+            BorderBrush="{Binding TerminalBannerBrush}"
+            IsVisible="{Binding HasTerminalAction}"
+            Padding="10">
+      <StackPanel Spacing="8">
+        <TextBlock Text="{Binding TerminalBannerText}"
+                   Foreground="{Binding TerminalBannerBrush}"
+                   FontWeight="SemiBold"
+                   TextWrapping="Wrap" />
+        <ItemsControl ItemsSource="{Binding ActionChoices}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6" />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:MonitorActionChoiceViewModel">
+              <Button Content="{Binding Label}" Tag="{Binding}" Click="OnActionChoiceClick" />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+    </Border>
+
+    <!-- Split: Status Cards (top) + Embedded Copilot SDK Output/Chat (bottom) -->
+    <Grid Grid.Row="2" RowDefinitions="1*,6,1.1*">
+      <ScrollViewer Grid.Row="0">
+        <StackPanel Spacing="8">
+          <Border Classes="card" Padding="10">
+            <StackPanel Spacing="4">
+              <TextBlock Classes="section-title" Text="{Binding CiTitle}" Foreground="{Binding CiBrush}" />
+              <TextBlock Text="{Binding CiSummary}" TextWrapping="Wrap" />
+              <ItemsControl ItemsSource="{Binding Failures}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:MonitorFailureViewModel">
+                    <Button Classes="link-btn" Content="{Binding DisplayText}" Foreground="#E57373" Tag="{Binding Url}" Click="OnUrlClick" />
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </Border>
+
+          <Border Classes="card" Padding="10">
+            <StackPanel Spacing="4">
+              <TextBlock Classes="section-title" Text="{Binding ApprovalsTitle}" Foreground="{Binding ApprovalsBrush}" />
+              <TextBlock Text="{Binding ApprovalsSummary}" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding StaleApprovalsText}" Classes="muted" IsVisible="{Binding HasStaleApprovals}" TextWrapping="Wrap" />
+            </StackPanel>
+          </Border>
+
+          <Border Classes="card" Padding="10">
+            <StackPanel Spacing="4">
+              <TextBlock Classes="section-title" Text="{Binding UnresolvedTitle}" Foreground="{Binding UnresolvedBrush}" />
+              <ItemsControl ItemsSource="{Binding UnresolvedComments}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:MonitorCommentViewModel">
+                    <Button Classes="link-btn" Content="{Binding DisplayText}" Tag="{Binding Url}" Click="OnUrlClick" />
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </Border>
+
+          <Border Classes="card" Padding="10">
+            <StackPanel Spacing="4">
+              <TextBlock Classes="section-title" Text="{Binding WaitingTitle}" Foreground="{Binding WaitingBrush}" />
+              <ItemsControl ItemsSource="{Binding WaitingForReply}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:MonitorCommentViewModel">
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Margin="0,2">
+                      <Button Grid.Column="0" Content="Action" Padding="8,2" Tag="{Binding}" Click="OnWaitingActionClick" />
+                      <Button Grid.Column="1" Classes="link-btn" Content="{Binding DisplayText}" Tag="{Binding Url}" Click="OnUrlClick" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </ScrollViewer>
+
+      <GridSplitter Grid.Row="1" Background="Transparent" ResizeDirection="Rows" />
+
+      <!-- Embedded Copilot SDK Agent Output & Chat -->
+      <Border Grid.Row="2" Classes="card" Padding="10">
+        <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="8">
+          <TextBlock Grid.Row="0" Classes="section-title" Text="Copilot Agent Output &amp; Chat" />
+          <ScrollViewer x:Name="AgentScroller" Grid.Row="1">
+            <ItemsControl ItemsSource="{Binding AgentMessages}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:ChatMessageViewModel">
+                  <Border Classes="card" Margin="0,3" Padding="8">
+                    <StackPanel Spacing="3">
+                      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                        <Border Grid.Column="0" Classes="pill" Background="{Binding RoleBrush}">
+                          <TextBlock Classes="pill-text" Text="{Binding Role}" />
+                        </Border>
+                        <TextBlock Grid.Column="1" Text="{Binding TimestampText}" Classes="muted" VerticalAlignment="Center" />
+                      </Grid>
+                      <SelectableTextBlock Text="{Binding Content}" TextWrapping="Wrap" />
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+          <ProgressBar Grid.Row="2" IsIndeterminate="True" Height="4" IsVisible="{Binding IsAgentBusy}" />
+          <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+            <TextBox Grid.Column="0"
+                     Text="{Binding ChatInput}"
+                     Watermark="Ask Copilot to investigate, explain, or address something on this PR..."
+                     IsEnabled="{Binding CanSendAgentMessage}"
+                     KeyDown="OnChatKeyDown" />
+            <Button Grid.Column="1" Content="Stop" IsVisible="{Binding IsAgentBusy}" Click="OnAbortClick" />
+            <Button Grid.Column="2" Content="Send" Classes="accent" IsEnabled="{Binding CanSendAgentMessage}" Click="OnSendClick" />
+          </Grid>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <!-- Bottom status line -->
+    <TextBlock Grid.Row="3" Text="{Binding StatusText}" Foreground="{Binding StatusBrush}" TextTrimming="CharacterEllipsis" />
+  </Grid>
+</UserControl>
