@@ -13,18 +13,22 @@ using ModelContextProtocol.Server;
 using PrCopilot.Inbox;
 using PrCopilot.Services;
 using PrCopilot.Tools;
-using PrCopilot.Viewer;
 
 var isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
 var exeName = isWindows ? "PrCopilot.exe" : "PrCopilot";
-var oldPattern = isWindows ? "PrCopilot.old*.exe" : "PrCopilot.old*";
+var oldPatterns = isWindows
+    ? new[] { "PrCopilot.old*.exe", "PrCopilot.UI.old*.exe" }
+    : new[] { "PrCopilot.old*", "PrCopilot.UI.old*" };
 
 // Startup cleanup: try to delete old copies left by install/update rename pattern
 // Don't fail — other CLI sessions may still be using older versions.
-foreach (var old in Directory.GetFiles(AppContext.BaseDirectory, oldPattern)
-    .Where(f => !f.EndsWith(".pdb"))) // avoid matching .old.pdb on unix
+foreach (var pattern in oldPatterns)
 {
-    try { File.Delete(old); } catch { }
+    foreach (var old in Directory.GetFiles(AppContext.BaseDirectory, pattern)
+        .Where(f => !f.EndsWith(".pdb"))) // avoid matching .old.pdb on unix
+    {
+        try { File.Delete(old); } catch { }
+    }
 }
 
 // --version: print version and exit
@@ -120,7 +124,7 @@ if (args.Contains("--inbox-viewer"))
     var profileIndex = Array.IndexOf(args, "--profile");
     if (profileIndex < 0 || profileIndex + 1 >= args.Length)
         throw new ArgumentException("Usage: PrCopilot --inbox-viewer --profile <profile-directory>");
-    InboxViewer.Run(InboxPaths.ValidateProfile(args[profileIndex + 1]));
+    await InboxDashboardLauncher.LaunchAsync(InboxPaths.ValidateProfile(args[profileIndex + 1]), CancellationToken.None);
     return;
 }
 
@@ -160,7 +164,7 @@ if (args.Contains("--inbox-cleanup-signal-bodies"))
     return;
 }
 
-// Check for --viewer mode
+// Check for --viewer mode (delegates to PrCopilot.UI desktop monitor dashboard)
 if (args.Contains("--viewer"))
 {
     var prIdx = Array.IndexOf(args, "--pr");
@@ -174,26 +178,22 @@ if (args.Contains("--viewer"))
         return;
     }
 
-    var prNumber = int.Parse(args[prIdx + 1]);
-    var logFile = args[logIdx + 1];
-    var triggerFile = args[triggerIdx + 1];
-    try { Console.Title = $"PrCopilot Viewer #{prNumber}"; } catch { }
-
-    // Write PID file so the MCP server can detect this viewer is running
-    var pidFile = logFile + ".viewer.pid";
-    File.WriteAllText(pidFile, Environment.ProcessId.ToString());
+    var uiArgs = new List<string>
+    {
+        "--monitor",
+        "--pr", args[prIdx + 1],
+        "--log", args[logIdx + 1],
+        "--trigger", args[triggerIdx + 1]
+    };
 
     var debugIdx = Array.IndexOf(args, "--debug");
-    var debugFile = (debugIdx >= 0 && debugIdx + 1 < args.Length) ? args[debugIdx + 1] : null;
+    if (debugIdx >= 0 && debugIdx + 1 < args.Length)
+    {
+        uiArgs.Add("--debug");
+        uiArgs.Add(args[debugIdx + 1]);
+    }
 
-    try
-    {
-        MonitorViewer.Run(prNumber, logFile, triggerFile, debugFile);
-    }
-    finally
-    {
-        try { File.Delete(pidFile); } catch { }
-    }
+    UiProcessLauncher.Launch(uiArgs);
     return;
 }
 

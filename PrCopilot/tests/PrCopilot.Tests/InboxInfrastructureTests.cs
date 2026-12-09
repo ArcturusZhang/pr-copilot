@@ -92,6 +92,32 @@ public class InboxInfrastructureTests
     }
 
     [Fact]
+    public void ReviewFooterAndSkillsHaveExpectedDefaultsAndValidation()
+    {
+        var defaults = new InboxOptions();
+        defaults.Validate();
+        Assert.Equal(InboxOptions.DefaultReviewFooter, defaults.EffectiveReviewFooter);
+        Assert.Null(defaults.EffectiveReviewSkill);
+        Assert.Null(defaults.EffectiveRepoSkill);
+
+        var disabled = InboxJson.Deserialize<InboxOptions>("""{"reviewFooter":null,"reviewSkill":"","repoSkill":"  "}""");
+        disabled.Validate();
+        Assert.Null(disabled.EffectiveReviewFooter);
+        Assert.Null(disabled.EffectiveReviewSkill);
+        Assert.Null(disabled.EffectiveRepoSkill);
+
+        var configured = InboxJson.Deserialize<InboxOptions>("""{"reviewFooter":"🤖 custom-bot","reviewSkill":"pr-review","repoSkill":"repo-finder"}""");
+        configured.Validate();
+        Assert.Equal("🤖 custom-bot", configured.EffectiveReviewFooter);
+        Assert.Equal("pr-review", configured.EffectiveReviewSkill);
+        Assert.Equal("repo-finder", configured.EffectiveRepoSkill);
+
+        Assert.Throws<ArgumentException>(() => new InboxOptions { ReviewFooter = "line1\nline2" }.Validate());
+        Assert.Throws<ArgumentException>(() => new InboxOptions { ReviewSkill = "bad skill" }.Validate());
+        Assert.Throws<ArgumentException>(() => new InboxOptions { RepoSkill = "../escape" }.Validate());
+    }
+
+    [Fact]
     public void LocalCheckUsesOnlyItsSuppliedDirectory()
     {
         using var workspace = new InboxTestWorkspace();

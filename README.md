@@ -1,12 +1,12 @@
 # pr-copilot
 
-An MCP server that monitors GitHub pull requests through GitHub Copilot CLI. It provides a state machine-driven monitoring loop with an optional TUI dashboard viewer.
+An MCP server that monitors GitHub pull requests through GitHub Copilot CLI. It provides a state machine-driven monitoring loop with an optional Avalonia desktop dashboard (`PrCopilot.UI`).
 
 ## Features
 
 - **Automated PR monitoring** — polls PR status (CI checks, reviews, comments, merge conflicts)
 - **State machine architecture** — deterministic C# logic drives all decisions; the LLM agent is a thin executor
-- **TUI dashboard** — live Terminal.Gui viewer with CI status, comments, approvals, progress bars, and deep links
+- **Desktop dashboard (`PrCopilot.UI`)** — live Avalonia viewer for both PR monitoring (CI status, comments, approvals, progress bars, deep links) and the GitHub engagement inbox queue
 - **Comment handling** — address, explain, or ignore review comments one-by-one or in batch
 - **Auto mode** — handles comments, CI failures, merge conflicts, and merging without prompting; decides each comment from evidence and hands back anything it can't settle or verify
 - **CI failure investigation** — analyze failed check logs, suggest fixes, rerun failed jobs via Azure DevOps
@@ -23,13 +23,13 @@ An MCP server that monitors GitHub pull requests through GitHub Copilot CLI. It 
 
 ### Platform support
 
-| Platform | MCP Server | TUI Viewer |
+| Platform | MCP Server | Desktop Dashboard (`PrCopilot.UI`) |
 |----------|-----------|------------|
-| Windows (x64) | ✅ | ✅ Requires [Windows Terminal](https://aka.ms/terminal) |
-| macOS (x64) | ✅ | ✅ Launches in iTerm (if installed) or Terminal.app |
-| macOS (Apple Silicon) | ✅ | ✅ Launches in iTerm (if installed) or Terminal.app |
+| Windows (x64) | ✅ | ✅ Native Avalonia desktop app |
+| macOS (x64) | ✅ | ✅ Native Avalonia desktop app |
+| macOS (Apple Silicon) | ✅ | ✅ Native Avalonia desktop app |
 
-The MCP server and all PR monitoring features work on both platforms. The TUI dashboard viewer opens in a separate terminal window (Windows Terminal on Windows, iTerm/Terminal.app on macOS).
+The MCP server, PR monitor dashboard, and inbox dashboard work on both platforms. `PrCopilot.UI` can also be launched standalone (`PrCopilot.UI` or `PrCopilot.UI --profile <profile-directory>`).
 
 ### For building from source
 
@@ -148,8 +148,8 @@ Concurrent starts for the same PR share one initialization with independently ca
 | `--setup` | Install SKILL.md and register MCP server |
 | `--update` | Self-update to the latest GitHub release |
 | `--version` | Print version and exit |
-| `--viewer --pr N --log PATH --trigger PATH` | Launch TUI viewer (internal use) |
-| `--inbox-viewer --profile PATH` | Open an existing inbox dashboard without starting monitoring |
+| `--viewer --pr N --log PATH --trigger PATH` | Launch the PR monitor desktop dashboard (`PrCopilot.UI`) |
+| `--inbox-viewer --profile PATH` | Open the inbox desktop dashboard (`PrCopilot.UI`) without starting monitoring |
 | `--inbox-wait --profile PATH` | Wait until the inbox manager has new work, then exit; the `gh-inbox` skill runs it as a background shell |
 | `--inbox-check --session-folder PATH` | Verify inbox SQLite persistence and embedded skills in session-local fixtures, without GitHub access |
 
@@ -174,7 +174,7 @@ The one exception is opt-in **auto review**: pull requests that match a rule you
 
 SQLite state survives manager restarts. Monitoring runs only while the owning manager is open; a resumed manager reconciles worker results and catches up. Queue actions do not mark GitHub notifications read or unsubscribe from threads. Your own PRs remain the responsibility of `pr-monitor`.
 
-The inbox dashboard and engagement launcher currently require Windows Terminal. Existing PR-monitor platform support is unchanged. See [inbox usage and recovery](docs/inbox.md) and [configuration](docs/configuration.md).
+The inbox dashboard runs as a standalone Avalonia desktop app (`PrCopilot.UI`); interactive engagement tabs currently require Windows Terminal. See [inbox usage and recovery](docs/inbox.md) and [configuration](docs/configuration.md).
 
 ### Configuration
 
@@ -193,10 +193,10 @@ pr-copilot supports optional configuration through the `args` array in `mcp-conf
                                       |  GitHub CLI (gh)   |
                                       |   (API calls)      |
                                       +---------+----------+
-                                                | log file
+                                                | log file / named pipe
                                       +---------v----------+
-                                      |    TUI Viewer      |
-                                      |   (Terminal.Gui)   |
+                                      |   PrCopilot.UI     |
+                                      | (Avalonia Desktop) |
                                       +--------------------+
 ```
 

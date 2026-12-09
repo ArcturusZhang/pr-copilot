@@ -1,0 +1,48 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="using:PrCopilot.UI"
+        x:Class="PrCopilot.UI.Views.ProfilePickerWindow"
+        Title="GitHub Inbox — Select Profile"
+        Width="640"
+        Height="440"
+        MinWidth="480"
+        MinHeight="340"
+        WindowStartupLocation="CenterScreen">
+  <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" Margin="20" RowSpacing="12">
+    <StackPanel Grid.Row="0" Spacing="4">
+      <TextBlock Text="Select a GitHub Inbox Profile" FontSize="18" FontWeight="SemiBold" />
+      <TextBlock Classes="muted" Text="Choose a discovered profile under ~/.copilot/gh-inbox or enter a profile directory path." TextWrapping="Wrap" />
+    </StackPanel>
+
+    <Border x:Name="ErrorBanner" Grid.Row="1" Classes="card" Background="#33D9534F" BorderBrush="#D9534F" IsVisible="False">
+      <TextBlock x:Name="ErrorLabel" Foreground="#E57373" TextWrapping="Wrap" />
+    </Border>
+
+    <Border Grid.Row="2" Classes="card" Padding="8">
+      <Grid RowDefinitions="Auto,*">
+        <TextBlock Grid.Row="0" Classes="section-title" Text="Discovered Profiles" Margin="4,0,0,8" />
+        <ListBox x:Name="ProfileList" Grid.Row="1" SelectionChanged="OnProfileSelected" DoubleTapped="OnProfileDoubleTapped">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="ui:DiscoveredProfile">
+              <StackPanel Spacing="2" Margin="4">
+                <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" />
+                <TextBlock Text="{Binding ProfileDirectory}" Classes="muted" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding StatusSummary}" Classes="muted" FontSize="11" />
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Grid>
+    </Border>
+
+    <Grid Grid.Row="3" ColumnDefinitions="Auto,*" ColumnSpacing="8">
+      <TextBlock Grid.Column="0" Text="Profile path:" VerticalAlignment="Center" />
+      <TextBox x:Name="ProfilePathBox" Grid.Column="1" Watermark="C:\Users\...\ .copilot\gh-inbox\github.com\12345" />
+    </Grid>
+
+    <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+      <Button Content="Close" IsCancel="True" MinWidth="90" Click="OnCloseClick" />
+      <Button Content="Open Inbox" Classes="accent" IsDefault="True" MinWidth="110" Click="OnOpenClick" />
+    </StackPanel>
+  </Grid>
+</Window>

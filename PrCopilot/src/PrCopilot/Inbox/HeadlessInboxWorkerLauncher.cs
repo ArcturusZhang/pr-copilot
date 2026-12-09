@@ -8,17 +8,20 @@ using System.Text;
 namespace PrCopilot.Inbox;
 
 /// <summary>Runs auto review workers as hidden, non-interactive Copilot sessions the manager supervises.</summary>
-internal sealed class HeadlessInboxWorkerLauncher(IReadOnlyList<string>? command = null, string? pluginDirectory = null)
+internal sealed class HeadlessInboxWorkerLauncher(IReadOnlyList<string>? command = null, string? pluginDirectory = null,
+    string? reviewSkill = null, string? repoSkill = null)
     : IInboxAutoWorkerLauncher
 {
     private static readonly char[] CommandShellMetacharacters = ['&', '|', '<', '>', '^', '%'];
     private readonly IReadOnlyList<string> _command = command ?? CopilotInboxWorkerLauncher.DefaultCommand;
+    private readonly string? _reviewSkill = string.IsNullOrWhiteSpace(reviewSkill) ? null : reviewSkill.Trim();
+    private readonly string? _repoSkill = string.IsNullOrWhiteSpace(repoSkill) ? null : repoSkill.Trim();
 
     public InboxAutoWorkerStart Start(InboxEngagement engagement, InboxAutoReviewOptions options) =>
-        Launch(CreateStartInfo(engagement, options, _command, pluginDirectory));
+        Launch(CreateStartInfo(engagement, options, _command, pluginDirectory, reviewSkill: _reviewSkill, repoSkill: _repoSkill));
 
     public InboxAutoWorkerStart Resume(InboxEngagement engagement, InboxAutoReviewOptions options) =>
-        Launch(CreateStartInfo(engagement, options, _command, pluginDirectory, resume: true));
+        Launch(CreateStartInfo(engagement, options, _command, pluginDirectory, resume: true, reviewSkill: _reviewSkill, repoSkill: _repoSkill));
 
     private InboxAutoWorkerStart Launch(ProcessStartInfo start)
     {
@@ -96,7 +99,8 @@ internal sealed class HeadlessInboxWorkerLauncher(IReadOnlyList<string>? command
     }
 
     internal static ProcessStartInfo CreateStartInfo(InboxEngagement engagement, InboxAutoReviewOptions options,
-        IReadOnlyList<string> command, string? pluginDirectory, Func<string, bool>? usesCommandShell = null, bool resume = false)
+        IReadOnlyList<string> command, string? pluginDirectory, Func<string, bool>? usesCommandShell = null, bool resume = false,
+        string? reviewSkill = null, string? repoSkill = null)
     {
         if (command.Count == 0 || string.IsNullOrWhiteSpace(command[0]))
             throw new ArgumentException("The worker command must name an executable or script.", nameof(command));
@@ -123,7 +127,7 @@ internal sealed class HeadlessInboxWorkerLauncher(IReadOnlyList<string>? command
         List<string> arguments = shell ? ["/d", "/c", .. command] : [.. command.Skip(1)];
         // A session that already has history continues it; one that never started gets the original bootstrap.
         var continuing = resume && File.Exists(Path.Combine(engagement.WorkerSessionFolder, "events.jsonl"));
-        arguments.AddRange(["-p", continuing ? ResumePrompt(engagement) : Bootstrap(engagement), "--session-id", engagement.WorkerSessionId]);
+        arguments.AddRange(["-p", continuing ? ResumePrompt(engagement, repoSkill) : Bootstrap(engagement, reviewSkill), "--session-id", engagement.WorkerSessionId]);
         // The CLI rejects --name for a session that already has history.
         if (!continuing)
             arguments.AddRange(["--name", $"inbox-auto-{engagement.Id}"]);
@@ -154,18 +158,27 @@ internal sealed class HeadlessInboxWorkerLauncher(IReadOnlyList<string>? command
         return start;
     }
 
-    internal static string Bootstrap(InboxEngagement engagement) =>
-        "FIRST invoke the gh-inbox skill in worker mode. This is an unattended AUTO REVIEW engagement and no user is present. " +
-        $"Read the envelope `{engagement.EnvelopePath}` and the handoff `{engagement.HandoffPath}`, then follow the handoff exactly: " +
-        "any NETWORK RESTRICTIONS it has before any network access, report active with gh_inbox_report, read the conversation with " +
-        "gh_inbox_auto_context, review with the pr-review skill, and submit only through gh_inbox_submit_auto_review. " +
-        "Never write to GitHub any other way. If you are blocked, report failed with the reason and stop.";
+    internal static string Bootstrap(InboxEngagement engagement, string? reviewSkill = null)
+    {
+        var reviewClause = !string.IsNullOrWhiteSpace(reviewSkill)
+            ? $"review with the {reviewSkill.Trim()} skill"
+            : "review the pull request per the handoff";
+        return "FIRST invoke the gh-inbox skill in worker mode. This is an unattended AUTO REVIEW engagement and no user is present. " +
+            $"Read the envelope `{engagement.EnvelopePath}` and the handoff `{engagement.HandoffPath}`, then follow the handoff exactly: " +
+            $"any NETWORK RESTRICTIONS it has before any network access, report active with gh_inbox_report, read the conversation with " +
+            $"gh_inbox_auto_context, {reviewClause}, and submit only through gh_inbox_submit_auto_review. " +
+            "Never write to GitHub any other way. If you are blocked, report failed with the reason and stop.";
+    }
 
-    internal static string ResumePrompt(InboxEngagement engagement) =>
-        "Continue this unattended AUTO REVIEW from where you stopped. The inbox manager restarted and paused you; it is running " +
-        $"again and no user is present. Re-read the handoff `{engagement.HandoffPath}` if you need it. Before touching your " +
-        "repository copy, re-claim it with the repo-finder skill's Claim-Repo using the same path and branch; if that fails, " +
-        "another session took it, so claim a free copy instead. If you had not reported active yet, report it now with the next " +
-        "sequence. Call gh_inbox_auto_context again before submitting, because the conversation may have changed, then submit " +
-        "only through gh_inbox_submit_auto_review. Never write to GitHub any other way.";
+    internal static string ResumePrompt(InboxEngagement engagement, string? repoSkill = null)
+    {
+        var repoClause = !string.IsNullOrWhiteSpace(repoSkill)
+            ? $"Before touching your repository copy, re-claim it with the {repoSkill.Trim()} skill's Claim-Repo using the same path and branch; if that fails, another session took it, so claim a free copy instead. "
+            : "Before continuing with any local checkout, verify its branch and status are still clean for this PR. ";
+        return "Continue this unattended AUTO REVIEW from where you stopped. The inbox manager restarted and paused you; it is running " +
+            $"again and no user is present. Re-read the handoff `{engagement.HandoffPath}` if you need it. {repoClause}" +
+            "If you had not reported active yet, report it now with the next " +
+            "sequence. Call gh_inbox_auto_context again before submitting, because the conversation may have changed, then submit " +
+            "only through gh_inbox_submit_auto_review. Never write to GitHub any other way.";
+    }
 }

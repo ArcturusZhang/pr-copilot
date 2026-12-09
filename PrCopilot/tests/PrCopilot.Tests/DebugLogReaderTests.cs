@@ -6,7 +6,7 @@ using PrCopilot.Viewer;
 namespace PrCopilot.Tests;
 
 /// <summary>
-/// Tests for MonitorViewer.ReadDebugLogIncremental — the byte-offset incremental debug log reader
+/// Tests for MonitorDebugLogReader.ReadIncremental — the byte-offset incremental debug log reader
 /// that filters heartbeat noise and only processes complete lines.
 /// </summary>
 public class DebugLogReaderTests : IDisposable
@@ -24,6 +24,9 @@ public class DebugLogReaderTests : IDisposable
         try { File.Delete(_tempFile); } catch { }
     }
 
+    private static (string[] newLines, long newOffset, bool truncated) Read(string path, long offset) =>
+        MonitorDebugLogReader.ReadIncremental(path, offset);
+
     #region Incremental reads
 
     [Fact]
@@ -31,13 +34,13 @@ public class DebugLogReaderTests : IDisposable
     {
         File.WriteAllText(_tempFile, "DEBUG|12:00:00 PM|[GhCli] First line\n", Utf8NoBom);
 
-        var (lines1, offset1, _) = MonitorViewer.ReadDebugLogIncremental(_tempFile, 0);
+        var (lines1, offset1, _) = Read(_tempFile, 0);
         Assert.Single(lines1);
         Assert.Contains("First line", lines1[0]);
 
         File.AppendAllText(_tempFile, "DEBUG|12:00:01 PM|[GhCli] Second line\n", Utf8NoBom);
 
-        var (lines2, offset2, _) = MonitorViewer.ReadDebugLogIncremental(_tempFile, offset1);
+        var (lines2, offset2, _) = Read(_tempFile, offset1);
         Assert.Single(lines2);
         Assert.Contains("Second line", lines2[0]);
         Assert.True(offset2 > offset1);
@@ -48,8 +51,8 @@ public class DebugLogReaderTests : IDisposable
     {
         File.WriteAllText(_tempFile, "DEBUG|12:00:00 PM|[GhCli] Only line\n", Utf8NoBom);
 
-        var (_, offset1, _) = MonitorViewer.ReadDebugLogIncremental(_tempFile, 0);
-        var (lines2, offset2, _) = MonitorViewer.ReadDebugLogIncremental(_tempFile, offset1);
+        var (_, offset1, _) = Read(_tempFile, 0);
+        var (lines2, offset2, _) = Read(_tempFile, offset1);
 
         Assert.Empty(lines2);
         Assert.Equal(offset1, offset2);
@@ -59,14 +62,14 @@ public class DebugLogReaderTests : IDisposable
     public void IncrementalRead_MultipleNewLines_ReturnsAll()
     {
         File.WriteAllText(_tempFile, "DEBUG|12:00:00 PM|[GhCli] Line 1\n", Utf8NoBom);
-        var (_, offset1, _) = MonitorViewer.ReadDebugLogIncremental(_tempFile, 0);
+        var (_, offset1, _) = Read(_tempFile, 0);
 
         File.AppendAllText(_tempFile,
             "DEBUG|12:00:01 PM|[GhCli] Line 2\n" +
             "DEBUG|12:00:02 PM|[GhCli] Line 3\n" +
             "DEBUG|12:00:03 PM|[GhCli] Line 4\n", Utf8NoBom);
 
-        var (lines2, _, _) = MonitorViewer.ReadDebugLogIncremental(_tempFile, offset1);
+        var (lines2, _, _) = Read(_tempFile, offset1);
         Assert.Equal(3, lines2.Length);
     }
 
@@ -80,14 +83,14 @@ public class DebugLogReaderTests : IDisposable
         // Write a line without trailing newline
         File.WriteAllBytes(_tempFile, Utf8NoBom.GetBytes("DEBUG|12:00:00 PM|[GhCli] Partial"));
 
-        var (lines1, offset1, _) = MonitorViewer.ReadDebugLogIncremental(_tempFile, 0);
+        var (lines1, offset1, _) = Read(_tempFile, 0);
         Assert.Empty(lines1);
         Assert.Equal(0, offset1); // Offset stays at 0 — nothing was consumed
 
         // Now complete the line
         File.WriteAllBytes(_tempFile, Utf8NoBom.GetBytes("DEBUG|12:00:00 PM|[GhCli] Partial line completed\n"));
 
-        var (lines2, offset2, _) = MonitorViewer.ReadDebugLogIncremental(_tempFile, offset1);
+        var (lines2, offset2, _) = Read(_tempFile, offset1);
         Assert.Single(lines2);
         Assert.Contains("Partial line completed", lines2[0]);
         Assert.True(offset2 > 0);
@@ -99,7 +102,7 @@ public class DebugLogReaderTests : IDisposable
         File.WriteAllBytes(_tempFile, Utf8NoBom.GetBytes(
             "DEBUG|12:00:00 PM|[GhCli] Complete line\nDEBUG|12:00:01 PM|[GhCli] Partial"));
 
-        var (lines, offset, _) = MonitorViewer.ReadDebugLogIncremental(_tempFile, 0);
+        var (lines, offset, _) = Read(_tempFile, 0);
         Assert.Single(lines);
         Assert.Contains("Complete line", lines[0]);
 
@@ -121,7 +124,7 @@ public class DebugLogReaderTests : IDisposable
             "DEBUG|12:00:10 PM|[Heartbeat] Sent notifications/message: ⠙ 5m · Monitoring PR #1\n" +
             "DEBUG|12:00:15 PM|[GhCli] Another normal line\n", Utf8NoBom);
 
-        var (lines, _, _) = MonitorViewer.ReadDebugLogIncremental(_tempFile, 0);
+        var (lines, _, _) = Read(_tempFile, 0);
         Assert.Equal(2, lines.Length);
         Assert.Contains("Normal line", lines[0]);
         Assert.Contains("Another normal line", lines[1]);
@@ -135,7 +138,7 @@ public class DebugLogReaderTests : IDisposable
             "DEBUG|12:00:00 PM|[HEARTBEAT] UPPERCASE\n" +
             "DEBUG|12:00:00 PM|[GhCli] Keep me\n", Utf8NoBom);
 
-        var (lines, _, _) = MonitorViewer.ReadDebugLogIncremental(_tempFile, 0);
+        var (lines, _, _) = Read(_tempFile, 0);
         Assert.Single(lines);
         Assert.Contains("Keep me", lines[0]);
     }
@@ -148,7 +151,7 @@ public class DebugLogReaderTests : IDisposable
             "DEBUG|12:00:05 PM|[Heartbeat] Beat 2\n" +
             "DEBUG|12:00:10 PM|[Heartbeat] Beat 3\n", Utf8NoBom);
 
-        var (lines, offset, _) = MonitorViewer.ReadDebugLogIncremental(_tempFile, 0);
+        var (lines, offset, _) = Read(_tempFile, 0);
         Assert.Empty(lines);
         // Offset should still advance past the heartbeat lines
         Assert.True(offset > 0);
@@ -167,7 +170,7 @@ public class DebugLogReaderTests : IDisposable
             "[VIEWER 12:00:30] Version check: running=0.1.29 disk=0.1.30\n" +
             "[VIEWER 12:00:30] Version upgrade available: 0.1.29 → 0.1.30\n", Utf8NoBom);
 
-        var (lines, _, _) = MonitorViewer.ReadDebugLogIncremental(_tempFile, 0);
+        var (lines, _, _) = Read(_tempFile, 0);
         Assert.Equal(2, lines.Length);
         Assert.Contains("Normal line", lines[0]);
         Assert.Contains("Version upgrade", lines[1]);
@@ -182,7 +185,7 @@ public class DebugLogReaderTests : IDisposable
     {
         File.WriteAllText(_tempFile, "DEBUG|12:00:00 PM|[GhCli] Running: gh pr view\n", Utf8NoBom);
 
-        var (lines, _, _) = MonitorViewer.ReadDebugLogIncremental(_tempFile, 0);
+        var (lines, _, _) = Read(_tempFile, 0);
         Assert.Single(lines);
         Assert.Equal("12:00:00 PM|[GhCli] Running: gh pr view", lines[0]);
         Assert.DoesNotContain("DEBUG|", lines[0]);
@@ -195,7 +198,7 @@ public class DebugLogReaderTests : IDisposable
             "ERROR|12:00:00 PM|[GhCli] Something failed\n" +
             "[VIEWER 12:00:01] Viewer started\n", Utf8NoBom);
 
-        var (lines, _, _) = MonitorViewer.ReadDebugLogIncremental(_tempFile, 0);
+        var (lines, _, _) = Read(_tempFile, 0);
         Assert.Equal(2, lines.Length);
         Assert.StartsWith("ERROR|", lines[0]);
         Assert.StartsWith("[VIEWER", lines[1]);
@@ -214,13 +217,13 @@ public class DebugLogReaderTests : IDisposable
             sb.Append($"DEBUG|12:00:00 PM|[GhCli] Line {i}\n");
         File.WriteAllText(_tempFile, sb.ToString(), Utf8NoBom);
 
-        var (_, offset1, _) = MonitorViewer.ReadDebugLogIncremental(_tempFile, 0);
+        var (_, offset1, _) = Read(_tempFile, 0);
         Assert.True(offset1 > 0);
 
         // Truncate: replace with a much smaller file
         File.WriteAllText(_tempFile, "DEBUG|12:00:00 PM|[GhCli] After truncation\n", Utf8NoBom);
 
-        var (lines2, offset2, truncated) = MonitorViewer.ReadDebugLogIncremental(_tempFile, offset1);
+        var (lines2, offset2, truncated) = Read(_tempFile, offset1);
         Assert.True(truncated);
         Assert.Single(lines2);
         Assert.Contains("After truncation", lines2[0]);
@@ -234,12 +237,12 @@ public class DebugLogReaderTests : IDisposable
             "DEBUG|12:00:00 PM|[GhCli] Original line 1\n" +
             "DEBUG|12:00:01 PM|[GhCli] Original line 2\n", Utf8NoBom);
 
-        var (_, offset1, _) = MonitorViewer.ReadDebugLogIncremental(_tempFile, 0);
+        var (_, offset1, _) = Read(_tempFile, 0);
 
         // Truncate and write new content shorter than original
         File.WriteAllText(_tempFile, "DEBUG|12:00:02 PM|[GhCli] New\n", Utf8NoBom);
 
-        var (lines, _, truncated) = MonitorViewer.ReadDebugLogIncremental(_tempFile, offset1);
+        var (lines, _, truncated) = Read(_tempFile, offset1);
         Assert.True(truncated);
         Assert.Single(lines);
         Assert.Contains("New", lines[0]);
@@ -249,13 +252,13 @@ public class DebugLogReaderTests : IDisposable
     public void Truncation_ToEmptyFile_StillSignalsTruncated()
     {
         File.WriteAllText(_tempFile, "DEBUG|12:00:00 PM|[GhCli] Some content\n", Utf8NoBom);
-        var (_, offset1, _) = MonitorViewer.ReadDebugLogIncremental(_tempFile, 0);
+        var (_, offset1, _) = Read(_tempFile, 0);
         Assert.True(offset1 > 0);
 
         // Truncate to 0 bytes
         File.WriteAllText(_tempFile, "", Utf8NoBom);
 
-        var (lines, offset2, truncated) = MonitorViewer.ReadDebugLogIncremental(_tempFile, offset1);
+        var (lines, offset2, truncated) = Read(_tempFile, offset1);
         Assert.True(truncated, "Should signal truncation when file shrinks to 0");
         Assert.Empty(lines);
         Assert.Equal(0, offset2);
@@ -269,7 +272,7 @@ public class DebugLogReaderTests : IDisposable
     public void FileDoesNotExist_ReturnsEmpty()
     {
         var nonExistentPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".log");
-        var (lines, offset, truncated) = MonitorViewer.ReadDebugLogIncremental(nonExistentPath, 0);
+        var (lines, offset, truncated) = Read(nonExistentPath, 0);
         Assert.Empty(lines);
         Assert.Equal(0, offset);
         Assert.False(truncated);
@@ -280,7 +283,7 @@ public class DebugLogReaderTests : IDisposable
     {
         File.WriteAllText(_tempFile, "", Utf8NoBom);
 
-        var (lines, offset, truncated) = MonitorViewer.ReadDebugLogIncremental(_tempFile, 0);
+        var (lines, offset, truncated) = Read(_tempFile, 0);
         Assert.Empty(lines);
         Assert.Equal(0, offset);
         Assert.False(truncated);
@@ -295,7 +298,7 @@ public class DebugLogReaderTests : IDisposable
             "   \n" +
             "DEBUG|12:00:01 PM|[GhCli] Line 2\n", Utf8NoBom);
 
-        var (lines, _, _) = MonitorViewer.ReadDebugLogIncremental(_tempFile, 0);
+        var (lines, _, _) = Read(_tempFile, 0);
         Assert.Equal(2, lines.Length);
     }
 
@@ -306,7 +309,7 @@ public class DebugLogReaderTests : IDisposable
             "DEBUG|12:00:00 PM|[GhCli] Line 1\r\n" +
             "DEBUG|12:00:01 PM|[GhCli] Line 2\r\n", Utf8NoBom);
 
-        var (lines, _, _) = MonitorViewer.ReadDebugLogIncremental(_tempFile, 0);
+        var (lines, _, _) = Read(_tempFile, 0);
         Assert.Equal(2, lines.Length);
         Assert.DoesNotContain("\r", lines[0]);
         Assert.DoesNotContain("\r", lines[1]);
@@ -323,7 +326,7 @@ public class DebugLogReaderTests : IDisposable
             "DEBUG|12:00:10 PM|[Heartbeat] Sent notifications/message: ⠙ 10m\n" +
             "DEBUG|12:00:15 PM|[StateMachine] Transition: polling → terminal\n", Utf8NoBom);
 
-        var (lines, _, _) = MonitorViewer.ReadDebugLogIncremental(_tempFile, 0);
+        var (lines, _, _) = Read(_tempFile, 0);
         Assert.Equal(4, lines.Length);
         Assert.Contains("Running: gh pr view", lines[0]);
         Assert.StartsWith("ERROR|", lines[1]);
@@ -337,7 +340,7 @@ public class DebugLogReaderTests : IDisposable
         var nonExistentFile = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".log");
 
         // Simulate a previous read that reached offset 500
-        var (lines, newOffset, truncated) = MonitorViewer.ReadDebugLogIncremental(nonExistentFile, 500);
+        var (lines, newOffset, truncated) = Read(nonExistentFile, 500);
 
         Assert.Empty(lines);
         Assert.Equal(0, newOffset); // Should reset so a recreated file is read from start
@@ -354,7 +357,7 @@ public class DebugLogReaderTests : IDisposable
             "DEBUG|12:00:00 PM|[GhCli] First line\n" +
             "DEBUG|12:00:01 PM|[GhCli] Second line\n", utf8WithBom);
 
-        var (lines, _, _) = MonitorViewer.ReadDebugLogIncremental(_tempFile, 0);
+        var (lines, _, _) = Read(_tempFile, 0);
         Assert.Equal(2, lines.Length);
         // First line should have DEBUG| stripped despite BOM
         Assert.DoesNotContain("DEBUG|", lines[0]);
@@ -377,7 +380,7 @@ public class DebugLogReaderTests : IDisposable
             "DEBUG|12:00:02 PM|[GhCli] Partial", utf8WithBom);
 
         // First read should return only complete lines (Line1, Line2)
-        var (lines, offset, _) = MonitorViewer.ReadDebugLogIncremental(_tempFile, 0);
+        var (lines, offset, _) = Read(_tempFile, 0);
         Assert.Equal(2, lines.Length);
         Assert.Contains("Line1", lines[0]);
         Assert.Contains("Line2", lines[1]);
@@ -386,7 +389,7 @@ public class DebugLogReaderTests : IDisposable
         File.AppendAllText(_tempFile, "\n", Utf8NoBom);
 
         // Second read from returned offset should get just the completed line
-        var (lines2, _, _) = MonitorViewer.ReadDebugLogIncremental(_tempFile, offset);
+        var (lines2, _, _) = Read(_tempFile, offset);
         Assert.Single(lines2);
         Assert.Contains("Partial", lines2[0]);
         // Must NOT contain duplicate content from Line1 or Line2
@@ -402,7 +405,7 @@ public class DebugLogReaderTests : IDisposable
         var longLine = "DEBUG|12:00:00 PM|[GhCli] " + new string('X', 2_000_000); // >1MB, no newline
         File.WriteAllText(_tempFile, longLine, Utf8NoBom);
 
-        var (lines, newOffset, _) = MonitorViewer.ReadDebugLogIncremental(_tempFile, 0);
+        var (_, newOffset, _) = Read(_tempFile, 0);
         // Must have advanced past offset 0 to guarantee forward progress
         Assert.True(newOffset > 0, $"Offset must advance to avoid stall, got {newOffset}");
     }

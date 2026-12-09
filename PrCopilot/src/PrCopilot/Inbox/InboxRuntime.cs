@@ -41,10 +41,13 @@ internal static class InboxRuntime
                     store.Dispose();
                     throw;
                 }
-                var coordinator = new InboxCoordinator(store, github, new CopilotInboxWorkerLauncher(options.WorkerCommand), sessionFolder, options,
+                var coordinator = new InboxCoordinator(store, github,
+                    new CopilotInboxWorkerLauncher(options.WorkerCommand, options.EffectiveReviewSkill, options.EffectiveRepoSkill),
+                    sessionFolder, options,
                     autoGitHub: new InboxAutoReviewGitHub(),
-                    autoLauncher: new HeadlessInboxWorkerLauncher(options.WorkerCommand, InboxAutoGuardPlugin.Ensure(profile)),
-                    autoSettings: new InboxAutoReviewSettings(options.AutoReview, optionsPath));
+                    autoLauncher: new HeadlessInboxWorkerLauncher(options.WorkerCommand, InboxAutoGuardPlugin.Ensure(profile),
+                        options.EffectiveReviewSkill, options.EffectiveRepoSkill),
+                    autoSettings: new InboxAutoReviewSettings(options, optionsPath));
                 InboxHost? owner = null;
                 try
                 {

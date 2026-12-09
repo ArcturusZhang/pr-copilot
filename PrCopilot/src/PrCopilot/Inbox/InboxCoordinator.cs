@@ -57,7 +57,7 @@ internal sealed partial class InboxCoordinator : IAsyncDisposable
         _clock = clock ?? TimeProvider.System;
         _autoGitHub = autoGitHub;
         _autoLauncher = autoLauncher;
-        _autoSettings = autoSettings ?? new InboxAutoReviewSettings(_options.AutoReview);
+        _autoSettings = autoSettings ?? new InboxAutoReviewSettings(_options);
     }
 
     public string ManagerSessionFolder { get; }
@@ -191,7 +191,7 @@ internal sealed partial class InboxCoordinator : IAsyncDisposable
             {
                 var written = await InboxHandoffFiles.WriteAsync(engagement, item, _store.Account,
                     _store.ListEngagements().Where(j => j.ItemId == itemId && j.Id != engagement.Id).ToList(),
-                    cancellationToken);
+                    cancellationToken, _options);
                 _store.SaveHandoff(engagement.Id, written.HandoffHash
                     ?? throw new InvalidOperationException("The handoff writer did not return a content hash."));
                 await _launcher.LaunchAsync(written, cancellationToken);

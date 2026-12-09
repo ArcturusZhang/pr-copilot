@@ -59,7 +59,10 @@ The start tool returns the resolved `profileDirectory`. Its `queue.db` stores qu
   "pollIntervalSeconds": 60,
   "launchAcknowledgmentSeconds": 120,
   "closedMentionWindowDays": 30,
-  "workerCommand": ["copilot"]
+  "workerCommand": ["copilot"],
+  "reviewFooter": "🤖 arcturus-copilot",
+  "reviewSkill": null,
+  "repoSkill": null
 }
 ```
 
@@ -73,7 +76,11 @@ The start tool returns the resolved `profileDirectory`. Its `queue.db` stores qu
 
 `workerCommand` is the command, plus any leading arguments, that starts engagement tabs; the session, name, directory, and handoff prompt are appended. The default starts `copilot` with normal tool approval prompts. To start workers the way you start Copilot yourself, name your wrapper, for example `["cop"]` for a script that adds `--allow-all-tools` and `--model`. A name that resolves only to a `.cmd` or `.bat` file runs through `cmd.exe`. Workers read untrusted GitHub content, so any permissions this command pre-approves apply to that content too.
 
-Values must be positive integers, except `closedMentionWindowDays`, which may be `0`, and `workerCommand`, which is a nonempty array of strings without semicolons. Unknown options and malformed configuration are errors, not silent defaults. Changes apply when starting a new owning manager. Missing `options.json` uses the defaults above.
+`reviewFooter` is the signature line appended after `---` to posted review bodies and comments (default `"🤖 arcturus-copilot"`). Set it to `null` or `""` to omit the footer. Control characters and line breaks are rejected.
+
+`reviewSkill` and `repoSkill` are optional Copilot skill names (default `null`). When set (for example `"pr-review"` and `"repo-finder"`), worker handoffs and bootstrap prompts require loading those skills and treat a missing skill as a visible blocker. When omitted or `null`, workers review directly using repository conventions and standard GitHub/checkout inspection without requiring external skills.
+
+Values must be positive integers, except `closedMentionWindowDays`, which may be `0`, `workerCommand`, which is a nonempty array of strings without semicolons, `reviewFooter`, which is an optional single-line string, and `reviewSkill`/`repoSkill`, which are optional skill identifiers. Unknown options and malformed configuration are errors, not silent defaults. Changes apply when starting a new owning manager (`autoReview` and `reviewFooter` for auto review are also re-read live). Missing `options.json` uses the defaults above.
 
 ### Auto review
 

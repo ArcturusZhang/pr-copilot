@@ -25,11 +25,13 @@ $StagingDir = Join-Path ([System.IO.Path]::GetTempPath()) "pr-copilot-staging"
 if ($IsWindows) {
     $rid = "win-x64"
     $exeName = "PrCopilot.exe"
+    $uiExeName = "PrCopilot.UI.exe"
     $ext = ".exe"
 } elseif ($IsMacOS) {
     $arch = uname -m
     $rid = if ($arch -eq "arm64") { "osx-arm64" } else { "osx-x64" }
     $exeName = "PrCopilot"
+    $uiExeName = "PrCopilot.UI"
     $ext = ""
 } else {
     Write-Error "Unsupported platform. pr-copilot currently supports Windows and macOS."
@@ -37,6 +39,7 @@ if ($IsWindows) {
 }
 
 $ExePath = Join-Path $InstallDir $exeName
+$UiExePath = Join-Path $InstallDir $uiExeName
 
 # Compute dev version from latest git tag
 git -C $RepoRoot fetch --tags --quiet 2>$null
@@ -54,7 +57,9 @@ $devVersion = "$prefix-dev.$([datetime]::Now.ToString('yyyyMMdd')).$seconds"
 Write-Host "📋 Version: $devVersion" -ForegroundColor DarkGray
 
 Write-Host "🔨 Building Release..." -ForegroundColor Cyan
+Remove-Item $StagingDir -Recurse -Force -ErrorAction SilentlyContinue
 $csprojPath = Join-Path $RepoRoot "PrCopilot" "src" "PrCopilot" "PrCopilot.csproj"
+$uiCsprojPath = Join-Path $RepoRoot "PrCopilot" "src" "PrCopilot.UI" "PrCopilot.UI.csproj"
 dotnet publish $csprojPath `
     -c Release -r $rid --self-contained `
     -p:PublishSingleFile=true `
@@ -63,7 +68,19 @@ dotnet publish $csprojPath `
     -o $StagingDir --nologo -v quiet
 
 if ($LASTEXITCODE -ne 0) {
-    Write-Error "Build failed."
+    Write-Error "PrCopilot build failed."
+    exit 1
+}
+
+dotnet publish $uiCsprojPath `
+    -c Release -r $rid --self-contained `
+    -p:PublishSingleFile=true `
+    -p:IncludeNativeLibrariesForSelfExtract=true `
+    -p:Version=$devVersion `
+    -o $StagingDir --nologo -v quiet
+
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "PrCopilot.UI build failed."
     exit 1
 }
 
@@ -101,9 +118,12 @@ Remove-Item $StagingDir -Recurse -Force -ErrorAction SilentlyContinue
 # Write version sidecar for viewer update detection
 Set-Content -Path (Join-Path $InstallDir "version.txt") -Value $devVersion -NoNewline
 
-# Make binary executable on Unix
+# Make binaries executable on Unix
 if (-not $IsWindows) {
     chmod +x $ExePath
+    if (Test-Path $UiExePath) {
+        chmod +x $UiExePath
+    }
 }
 
 Write-Host ""

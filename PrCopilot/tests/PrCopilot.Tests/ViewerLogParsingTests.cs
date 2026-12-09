@@ -1,138 +1,23 @@
 // Licensed under the MIT License.
 
 using System.Text.Json;
-using PrCopilot.StateMachine;
+using PrCopilot.Viewer;
 
 namespace PrCopilot.Tests;
 
 /// <summary>
-/// Tests the viewer's log line processing logic from MonitorViewer.LoadAndUpdateStatus.
-/// Since the viewer is tightly coupled to Terminal.Gui, we reimplement the core parsing
-/// logic inline and validate it produces the correct results.
+/// Tests MonitorLogParser.ApplyLines directly against STATUS, TERMINAL, RESUMING,
+/// ELICITED, STOPPED, and truncation scenarios.
 /// </summary>
 public class ViewerLogParsingTests
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
-    #region Helpers — mirrors the viewer's parsing logic (MonitorViewer.cs ~line 611-998)
-
-    /// <summary>
-    /// Simulates the viewer's line processing loop. Returns the final state after processing all lines.
-    /// </summary>
-    private static ViewerParseResult ProcessLines(List<string> lines, int lastLineCount = 0)
+    private static MonitorLogState ProcessLines(List<string> lines, int lastLineCount = 0)
     {
-        var result = new ViewerParseResult();
-
-        // Truncation detection: if line count dropped, reset (MonitorViewer.cs ~line 600)
-        if (lines.Count < lastLineCount)
-        {
-            lastLineCount = 0;
-            result.IsTerminal = false;
-            result.TerminalState = "";
-            result.TerminalDescription = "";
-            result.IsCountingDown = false;
-            result.WasTruncated = true;
-        }
-
-        if (lines.Count <= lastLineCount)
-        {
-            result.HadStatusUpdate = false;
-            return result;
-        }
-
-        for (var i = lastLineCount; i < lines.Count; i++)
-        {
-            var line = lines[i];
-            if (string.IsNullOrWhiteSpace(line)) continue;
-            // Skip rules from MonitorViewer.cs line 615
-            if (line.StartsWith("🔗") || line.StartsWith("PR #") || line.StartsWith("#") || line[0] == '\uFEFF') continue;
-
-            // STATUS| parsing (MonitorViewer.cs ~line 618)
-            if (line.StartsWith("STATUS|"))
-            {
-                try
-                {
-                    var json = line.Substring(7);
-                    using var doc = JsonDocument.Parse(json);
-                    var root = doc.RootElement;
-
-                    if (root.TryGetProperty("checks", out var checks))
-                    {
-                        result.ChecksPassed = checks.GetProperty("passed").GetInt32();
-                        result.ChecksFailed = checks.GetProperty("failed").GetInt32();
-                        result.ChecksPending = checks.GetProperty("pending").GetInt32();
-                        result.ChecksTotal = checks.GetProperty("total").GetInt32();
-                    }
-
-                    if (root.TryGetProperty("next_check_seconds", out var ncs))
-                        result.NextCheckSeconds = ncs.GetInt32();
-
-                    if (root.TryGetProperty("after_hours", out var ah))
-                        result.AfterHours = ah.GetBoolean();
-
-                    result.HadStatusUpdate = true;
-                }
-                catch { /* skip on parse error, matching viewer behavior */ }
-                continue;
-            }
-
-            // TERMINAL| parsing (MonitorViewer.cs ~line 962)
-            if (line.StartsWith("TERMINAL|"))
-            {
-                try
-                {
-                    var json = line.Substring(9);
-                    using var doc = JsonDocument.Parse(json);
-                    var root = doc.RootElement;
-                    result.TerminalState = root.TryGetProperty("state", out var st) ? st.GetString() ?? "" : "";
-                    result.TerminalDescription = root.TryGetProperty("description", out var desc) ? desc.GetString() ?? "" : "";
-                    result.IsTerminal = true;
-                    result.IsCountingDown = false;
-                }
-                catch { }
-                continue;
-            }
-
-            // RESUMING| parsing (MonitorViewer.cs ~line 979)
-            if (line.StartsWith("RESUMING|"))
-            {
-                result.IsTerminal = false;
-                result.TerminalState = "";
-                result.TerminalDescription = "";
-                result.IsCountingDown = false;
-                result.HadStatusUpdate = true;
-                continue;
-            }
-
-            // STOPPED| parsing (MonitorViewer.cs ~line 990)
-            if (line.StartsWith("STOPPED|"))
-            {
-                result.IsTerminal = true;
-                result.TerminalState = "stopped";
-                result.TerminalDescription = line.Contains('|') ? line[(line.LastIndexOf('|') + 1)..].Trim() : "Monitoring stopped.";
-                result.IsCountingDown = false;
-                result.HadStatusUpdate = true;
-                continue;
-            }
-        }
-
-        return result;
-    }
-
-    private class ViewerParseResult
-    {
-        public bool IsTerminal { get; set; }
-        public string TerminalState { get; set; } = "";
-        public string TerminalDescription { get; set; } = "";
-        public bool IsCountingDown { get; set; }
-        public bool HadStatusUpdate { get; set; }
-        public bool WasTruncated { get; set; }
-        public int ChecksPassed { get; set; }
-        public int ChecksFailed { get; set; }
-        public int ChecksPending { get; set; }
-        public int ChecksTotal { get; set; }
-        public int NextCheckSeconds { get; set; }
-        public bool AfterHours { get; set; }
+        var state = new MonitorLogState { LastLineCount = lastLineCount };
+        MonitorLogParser.ApplyLines(state, lines);
+        return state;
     }
 
     private static string MakeStatusLine(int passed = 0, int failed = 0, int pending = 0, int total = 0, bool afterHours = false)
@@ -157,8 +42,6 @@ public class ViewerLogParsingTests
         return $"TERMINAL|{JsonSerializer.Serialize(obj, JsonOptions)}";
     }
 
-    #endregion
-
     #region TERMINAL line parsing
 
     [Fact]
@@ -170,7 +53,7 @@ public class ViewerLogParsingTests
         Assert.True(result.IsTerminal);
         Assert.Equal("ci_failure", result.TerminalState);
         Assert.Equal("❌ CI has 2 failures", result.TerminalDescription);
-        Assert.False(result.IsCountingDown);
+        Assert.Null(result.NextCheckSeconds);
     }
 
     [Fact]
@@ -231,7 +114,7 @@ public class ViewerLogParsingTests
         Assert.False(result.IsTerminal);
         Assert.Equal("", result.TerminalState);
         Assert.Equal("", result.TerminalDescription);
-        Assert.False(result.IsCountingDown);
+        Assert.Null(result.NextCheckSeconds);
         Assert.True(result.HadStatusUpdate);
     }
 

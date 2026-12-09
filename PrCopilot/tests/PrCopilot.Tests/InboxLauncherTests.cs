@@ -59,11 +59,35 @@ public class InboxLauncherTests
         Assert.Contains("forward them to subagents", bootstrap);
         Assert.Contains("gh_inbox_report(envelopePath, reportJson)", bootstrap);
         Assert.Contains("captured IDs/generation and next sequence before per-item work", bootstrap);
-        Assert.Contains("required pr-review/repo-finder skills", bootstrap);
-        Assert.Contains("exact-draft posting approval gates", bootstrap);
+        Assert.Contains("review workflow and exact-draft posting approval gates", bootstrap);
+        Assert.DoesNotContain("pr-review", bootstrap);
+        Assert.DoesNotContain("repo-finder", bootstrap);
         Assert.DoesNotContain("INJECTED TITLE", string.Join(" ", start.ArgumentList));
         Assert.DoesNotContain('\n', bootstrap);
         Assert.DoesNotContain(';', bootstrap);
+
+        var configured = CopilotInboxWorkerLauncher.CreateStartInfo(engagement, reviewSkill: "pr-review", repoSkill: "repo-finder");
+        Assert.Contains("required pr-review/repo-finder skills", configured.ArgumentList[^1]);
+    }
+
+    [Fact]
+    public void DashboardLauncherResolvesSiblingUiBinaryOrDll()
+    {
+        using var workspace = new InboxTestWorkspace();
+        var profile = Path.Combine(workspace.DirectoryPath, "profile");
+        Assert.Throws<FileNotFoundException>(() => InboxDashboardLauncher.CreateStartInfo(profile, workspace.DirectoryPath));
+
+        var dll = Path.Combine(workspace.DirectoryPath, "PrCopilot.UI.dll");
+        File.WriteAllText(dll, "");
+        var dllStart = InboxDashboardLauncher.CreateStartInfo(profile, workspace.DirectoryPath);
+        Assert.Equal("dotnet", dllStart.FileName);
+        Assert.Equal([dll, "--profile", profile], dllStart.ArgumentList);
+
+        var exe = Path.Combine(workspace.DirectoryPath, OperatingSystem.IsWindows() ? "PrCopilot.UI.exe" : "PrCopilot.UI");
+        File.WriteAllText(exe, "");
+        var exeStart = InboxDashboardLauncher.CreateStartInfo(profile, workspace.DirectoryPath);
+        Assert.Equal(exe, exeStart.FileName);
+        Assert.Equal(["--profile", profile], exeStart.ArgumentList);
     }
 
     [Theory]

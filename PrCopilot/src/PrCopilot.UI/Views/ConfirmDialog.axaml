@@ -1,0 +1,22 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="PrCopilot.UI.Views.ConfirmDialog"
+        Width="560"
+        Height="340"
+        MinWidth="420"
+        MinHeight="240"
+        WindowStartupLocation="CenterOwner">
+  <Grid RowDefinitions="*,Auto" Margin="16" RowSpacing="12">
+    <TextBox x:Name="MessageBox"
+             Grid.Row="0"
+             IsReadOnly="True"
+             AcceptsReturn="True"
+             TextWrapping="Wrap"
+             BorderThickness="0"
+             Background="Transparent" />
+    <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+      <Button x:Name="CancelButton" Content="Cancel" IsDefault="True" IsCancel="True" MinWidth="90" Click="OnCancelClick" />
+      <Button x:Name="ApproveButton" Content="Confirm" Classes="accent" MinWidth="110" Click="OnApproveClick" />
+    </StackPanel>
+  </Grid>
+</Window>

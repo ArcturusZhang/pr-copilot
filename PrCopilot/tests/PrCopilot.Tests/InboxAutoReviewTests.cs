@@ -9,7 +9,7 @@ namespace PrCopilot.Tests;
 
 public class InboxAutoReviewTests
 {
-    private const string Footer = "\n\n---\n🤖 m-nash-copilot";
+    private const string Footer = "\n\n---\n" + InboxOptions.DefaultReviewFooter;
 
     [Theory]
     [InlineData(Repository, "azure-sdk-automation", AutoTitle, true)]
@@ -855,8 +855,49 @@ public class InboxAutoReviewTests
         Assert.DoesNotContain("--name", arguments);
         Assert.Equal("max", arguments[arguments.IndexOf("--reasoning-effort") + 1]);
         var prompt = arguments[arguments.IndexOf("-p") + 1];
-        Assert.Contains("Claim-Repo", prompt);
+        Assert.DoesNotContain("Claim-Repo", prompt);
         Assert.Contains("gh_inbox_auto_context", prompt);
+
+        var withRepoSkill = HeadlessInboxWorkerLauncher.CreateStartInfo(engagement, Options(), ["cop"], null, _ => true,
+            resume: true, repoSkill: "repo-finder");
+        var repoSkillArgs = withRepoSkill.ArgumentList.ToList();
+        Assert.Contains("Claim-Repo", repoSkillArgs[repoSkillArgs.IndexOf("-p") + 1]);
+    }
+
+    [Fact]
+    public async Task AutoReviewRespectsCustomAndDisabledReviewFooter()
+    {
+        await using var f = new InboxAutoReviewFixture();
+        File.WriteAllText(f.OptionsPath, InboxJson.Serialize(new InboxOptions
+        {
+            ReviewFooter = "🤖 custom-reviewer",
+            AutoReview = Options()
+        }));
+        var (_, job, snapshot) = await f.StartReviewAsync();
+
+        var result = await f.CallAsync(job, InboxAutoOperation.Submit, Review(snapshot,
+            [Comment(3, "🟡 Check nullability.")]));
+
+        Assert.Equal("posted", result.GetProperty("action").GetString());
+        var post = Assert.Single(f.AutoGitHub.Posts);
+        Assert.EndsWith("\n\n---\n🤖 custom-reviewer", post.Body);
+        Assert.Equal("🟡 Check nullability.\n\n---\n🤖 custom-reviewer", Assert.Single(post.Comments).Body);
+
+        await using var fNoFooter = new InboxAutoReviewFixture();
+        File.WriteAllText(fNoFooter.OptionsPath, InboxJson.Serialize(new InboxOptions
+        {
+            ReviewFooter = null,
+            AutoReview = Options()
+        }));
+        var (_, job2, snapshot2) = await fNoFooter.StartReviewAsync();
+
+        var result2 = await fNoFooter.CallAsync(job2, InboxAutoOperation.Submit, Review(snapshot2,
+            [Comment(3, "🟡 Check nullability.")]));
+
+        Assert.Equal("posted", result2.GetProperty("action").GetString());
+        var post2 = Assert.Single(fNoFooter.AutoGitHub.Posts);
+        Assert.DoesNotContain("---", post2.Body);
+        Assert.Equal("🟡 Check nullability.", Assert.Single(post2.Comments).Body);
     }
 
     private static async Task ConnectAutoPipeAsync(string profile, int timeoutMilliseconds)

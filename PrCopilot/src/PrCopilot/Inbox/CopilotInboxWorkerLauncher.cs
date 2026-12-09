@@ -10,22 +10,28 @@ internal sealed class CopilotInboxWorkerLauncher : IInboxWorkerLauncher
     private static readonly char[] CommandShellMetacharacters = ['&', '|', '<', '>', '^', '%'];
     private readonly Func<ProcessStartInfo, Process?> _startProcess;
     private readonly IReadOnlyList<string> _command;
+    private readonly string? _reviewSkill;
+    private readonly string? _repoSkill;
 
-    public CopilotInboxWorkerLauncher(IReadOnlyList<string>? command = null) : this(Process.Start, command)
+    public CopilotInboxWorkerLauncher(IReadOnlyList<string>? command = null, string? reviewSkill = null, string? repoSkill = null)
+        : this(Process.Start, command, reviewSkill, repoSkill)
     {
     }
 
-    internal CopilotInboxWorkerLauncher(Func<ProcessStartInfo, Process?> startProcess, IReadOnlyList<string>? command = null)
+    internal CopilotInboxWorkerLauncher(Func<ProcessStartInfo, Process?> startProcess, IReadOnlyList<string>? command = null,
+        string? reviewSkill = null, string? repoSkill = null)
     {
         _startProcess = startProcess ?? throw new ArgumentNullException(nameof(startProcess));
         _command = command ?? DefaultCommand;
+        _reviewSkill = string.IsNullOrWhiteSpace(reviewSkill) ? null : reviewSkill.Trim();
+        _repoSkill = string.IsNullOrWhiteSpace(repoSkill) ? null : repoSkill.Trim();
     }
 
     public static IReadOnlyList<string> DefaultCommand { get; } = ["copilot"];
 
     public async Task LaunchAsync(InboxEngagement engagement, CancellationToken cancellationToken)
     {
-        var startInfo = CreateStartInfo(engagement, _command);
+        var startInfo = CreateStartInfo(engagement, _command, reviewSkill: _reviewSkill, repoSkill: _repoSkill);
         cancellationToken.ThrowIfCancellationRequested();
         Process? started;
         try
@@ -61,7 +67,7 @@ internal sealed class CopilotInboxWorkerLauncher : IInboxWorkerLauncher
     }
 
     internal static ProcessStartInfo CreateStartInfo(InboxEngagement engagement, IReadOnlyList<string>? command = null,
-        Func<string, bool>? usesCommandShell = null)
+        Func<string, bool>? usesCommandShell = null, string? reviewSkill = null, string? repoSkill = null)
     {
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("Inbox worker tabs currently require Windows Terminal on Windows.");
@@ -80,12 +86,20 @@ internal sealed class CopilotInboxWorkerLauncher : IInboxWorkerLauncher
         }
         var name = $"inbox-{engagement.Id}";
         var directory = Path.GetDirectoryName(engagement.HandoffPath)!;
+        var skills = new[] { reviewSkill, repoSkill }
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Select(s => s!.Trim())
+            .ToList();
+        var skillsClause = skills.Count > 0
+            ? $"Then follow the handoff's required {string.Join("/", skills)} {(skills.Count == 1 ? "skill" : "skills")} and exact-draft posting approval gates. " +
+              "Do not start a manager or inherit its conversation. Missing skills/tools must remain visibly blocked."
+            : "Then follow the handoff's review workflow and exact-draft posting approval gates. " +
+              "Do not start a manager or inherit its conversation.";
         var bootstrap = $"FIRST invoke the gh-inbox skill in worker/handoff mode, NOT manager mode. " +
             $"Read the explicit envelope \"{engagement.EnvelopePath}\" and handoff \"{engagement.HandoffPath}\". " +
             "Before any network access or delegation follow any verbatim NETWORK RESTRICTIONS in the handoff and forward them to subagents. " +
             "Report active using gh_inbox_report(envelopePath, reportJson) with the captured IDs/generation and next sequence before per-item work. " +
-            "Then follow the handoff's required pr-review/repo-finder skills and exact-draft posting approval gates. " +
-            "Do not start a manager or inherit its conversation. Missing skills/tools must remain visibly blocked.";
+            skillsClause;
         var start = new ProcessStartInfo
         {
             FileName = "wt.exe",

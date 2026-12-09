@@ -44,15 +44,24 @@ jobs:
           echo "VERSION=$ver" >> $env:GITHUB_OUTPUT
 
       - name: Publish ${{ matrix.rid }}
-        run: >
-          dotnet publish PrCopilot/src/PrCopilot/PrCopilot.csproj
-          -c Release
-          -r ${{ matrix.rid }}
-          --self-contained
-          -p:PublishSingleFile=true
-          -p:IncludeNativeLibrariesForSelfExtract=true
-          -p:Version=${{ steps.version.outputs.VERSION }}
-          -o publish/${{ matrix.rid }}
+        shell: pwsh
+        run: |
+          dotnet publish PrCopilot/src/PrCopilot/PrCopilot.csproj `
+            -c Release `
+            -r ${{ matrix.rid }} `
+            --self-contained `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:Version=${{ steps.version.outputs.VERSION }} `
+            -o publish/${{ matrix.rid }}
+          dotnet publish PrCopilot/src/PrCopilot.UI/PrCopilot.UI.csproj `
+            -c Release `
+            -r ${{ matrix.rid }} `
+            --self-contained `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:Version=${{ steps.version.outputs.VERSION }} `
+            -o publish/${{ matrix.rid }}
 
       - name: Package
         shell: pwsh

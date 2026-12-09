@@ -8,8 +8,6 @@ namespace PrCopilot.Inbox;
 
 internal sealed partial class InboxCoordinator
 {
-    private const string FooterText = "🤖 m-nash-copilot";
-    private const string Footer = "\n\n---\n" + FooterText;
     private const int MaxRechecks = 2;
     private const int MaxRejections = 3;
     private const int MaxResumes = 3;
@@ -318,7 +316,8 @@ internal sealed partial class InboxCoordinator
         try
         {
             var written = await InboxHandoffFiles.WriteAsync(engagement, item, _store.Account,
-                _store.ListEngagements().Where(j => j.ItemId == item.Id && j.Id != engagement.Id).ToList(), cancellationToken);
+                _store.ListEngagements().Where(j => j.ItemId == item.Id && j.Id != engagement.Id).ToList(), cancellationToken,
+                _autoSettings.CurrentOptions);
             _store.SaveHandoff(engagement.Id, written.HandoffHash
                 ?? throw new InvalidOperationException("The handoff writer did not return a content hash."));
             var started = _autoLauncher!.Start(written, options);
@@ -662,7 +661,8 @@ internal sealed partial class InboxCoordinator
             return await RecheckAsync(job, item, pull, previous, submission, "The conversation changed since your snapshot.", current,
                 cancellationToken);
 
-        var comments = Deduplicate(submission.Comments, current);
+        var footer = _autoSettings.CurrentOptions.EffectiveReviewFooter;
+        var comments = Deduplicate(submission.Comments, current, footer);
         var findings = submission.GeneralFindings.Select(f => f.Trim()).Distinct(StringComparer.Ordinal).ToList();
         if (comments.Count == 0 && findings.Count == 0)
         {
@@ -678,7 +678,9 @@ internal sealed partial class InboxCoordinator
         var drafts = await SaveDraftsAsync(job, comments, findings, submission.Summary, cancellationToken);
         var described = Describe(comments.Count, findings.Count);
         // The reads above take time; the post must reflect the options and pull request as they are right before writing.
+        var latestOptions = _autoSettings.CurrentOptions;
         var latest = _autoSettings.Current;
+        footer = latestOptions.EffectiveReviewFooter;
         var latestPull = await _autoGitHub.GetPullRequestAsync(account, repository, number, cancellationToken);
         if (!latest.Enabled)
             return Finish(job, InboxAutoOutcome.Released, $"Auto review was disabled before this review was posted. Drafts: {drafts}",
@@ -700,8 +702,8 @@ internal sealed partial class InboxCoordinator
                 $"Auto GA review drafted {described}; posting is off, so nothing was posted. Drafts: {drafts}", "drafted", [drafts]);
 
         var marker = InboxAutoReviewState.Marker(job.Id);
-        var review = new InboxAutoReviewData.ReviewPost(pull.HeadSha, ReviewBody(marker, findings),
-            comments.Select(c => new InboxAutoReviewData.ReviewComment(c.Path, c.Line, c.StartLine, WithFooter(c.Body))).ToList());
+        var review = new InboxAutoReviewData.ReviewPost(pull.HeadSha, ReviewBody(marker, findings, footer),
+            comments.Select(c => new InboxAutoReviewData.ReviewComment(c.Path, c.Line, c.StartLine, WithFooter(c.Body, footer))).ToList());
         _store.UpdateAutoEngagement(job.Id, state => state with { PostState = InboxAutoPostState.Posting, DraftPath = drafts });
         InboxAutoReviewData.PostedReview? posted;
         try
@@ -829,20 +831,20 @@ internal sealed partial class InboxCoordinator
 
     // The worker dedupes by meaning; this only drops exact repeats it could not have intended.
     private static List<InboxAutoSubmission.Comment> Deduplicate(IEnumerable<InboxAutoSubmission.Comment> comments,
-        InboxAutoReviewData.Conversation conversation)
+        InboxAutoReviewData.Conversation conversation, string? footer)
     {
         var existing = conversation.Entries.Where(e => e.Kind == "review_comment" && e.Path != null)
-            .Select(e => (e.Path!, Normalize(e.Body))).ToHashSet();
+            .Select(e => (e.Path!, Normalize(e.Body, footer))).ToHashSet();
         HashSet<(string, int, string)> seen = [];
-        return comments.Where(c => !existing.Contains((c.Path, Normalize(c.Body))) && seen.Add((c.Path, c.Line, Normalize(c.Body))))
+        return comments.Where(c => !existing.Contains((c.Path, Normalize(c.Body, footer))) && seen.Add((c.Path, c.Line, Normalize(c.Body, footer))))
             .ToList();
     }
 
-    private static string Normalize(string body)
+    private static string Normalize(string body, string? footer)
     {
         var text = body.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
-        if (text.EndsWith(FooterText, StringComparison.Ordinal))
-            text = text[..^FooterText.Length].TrimEnd().TrimEnd('-').TrimEnd();
+        if (!string.IsNullOrEmpty(footer) && text.EndsWith(footer, StringComparison.Ordinal))
+            text = text[..^footer.Length].TrimEnd().TrimEnd('-').TrimEnd();
         return string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToLowerInvariant();
     }
 
@@ -850,18 +852,22 @@ internal sealed partial class InboxCoordinator
         string.Equals(actual.Replace("\r\n", "\n", StringComparison.Ordinal).Trim(),
             expected.Replace("\r\n", "\n", StringComparison.Ordinal).Trim(), StringComparison.Ordinal);
 
-    private static string ReviewBody(string marker, IEnumerable<string> findings)
+    private static string ReviewBody(string marker, IEnumerable<string> findings, string? footer)
     {
         var text = new StringBuilder(marker);
         foreach (var finding in findings)
             text.Append("\n\n").Append(finding);
-        return text.Append(Footer).ToString();
+        if (!string.IsNullOrEmpty(footer))
+            text.Append("\n\n---\n").Append(footer);
+        return text.ToString();
     }
 
-    private static string WithFooter(string body)
+    private static string WithFooter(string body, string? footer)
     {
         var text = body.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd();
-        return text.EndsWith(FooterText, StringComparison.Ordinal) ? text : text + Footer;
+        if (string.IsNullOrEmpty(footer) || text.EndsWith(footer, StringComparison.Ordinal))
+            return text;
+        return text + "\n\n---\n" + footer;
     }
 
     private static string Describe(int comments, int findings) =>

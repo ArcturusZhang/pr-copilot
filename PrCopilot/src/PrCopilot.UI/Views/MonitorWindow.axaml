@@ -1,0 +1,142 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:PrCopilot.UI.ViewModels"
+        x:Class="PrCopilot.UI.Views.MonitorWindow"
+        x:DataType="vm:MonitorViewModel"
+        Title="{Binding WindowTitle}"
+        Width="780"
+        Height="720"
+        MinWidth="540"
+        MinHeight="480"
+        WindowStartupLocation="CenterScreen">
+  <Grid RowDefinitions="Auto,*,Auto,Auto,Auto" Margin="16" RowSpacing="10">
+    <!-- Header -->
+    <Border Grid.Row="0" Classes="card">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+        <Button Grid.Column="0"
+                Classes="link-btn"
+                Content="{Binding HeaderText}"
+                FontSize="16"
+                FontWeight="SemiBold"
+                IsEnabled="{Binding HasPrUrl}"
+                Click="OnHeaderClick" />
+        <TextBlock Grid.Column="1"
+                   Text="{Binding VersionText}"
+                   Foreground="{Binding VersionBrush}"
+                   FontSize="11"
+                   VerticalAlignment="Center" />
+      </Grid>
+    </Border>
+
+    <!-- Main scrollable cards -->
+    <ScrollViewer Grid.Row="1">
+      <StackPanel Spacing="10">
+        <!-- CI Checks -->
+        <Border Classes="card">
+          <StackPanel Spacing="6">
+            <TextBlock Classes="section-title" Text="{Binding CiTitle}" Foreground="{Binding CiBrush}" />
+            <TextBlock Text="{Binding CiSummary}" TextWrapping="Wrap" />
+            <ItemsControl ItemsSource="{Binding Failures}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:MonitorFailureViewModel">
+                  <Button Classes="link-btn"
+                          Content="{Binding DisplayText}"
+                          Foreground="#E57373"
+                          Tag="{Binding Url}"
+                          Click="OnUrlButtonClick" />
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </Border>
+
+        <!-- Approvals -->
+        <Border Classes="card">
+          <StackPanel Spacing="4">
+            <TextBlock Classes="section-title" Text="{Binding ApprovalsTitle}" Foreground="{Binding ApprovalsBrush}" />
+            <TextBlock Text="{Binding ApprovalsSummary}" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding StaleApprovalsText}" Classes="muted" IsVisible="{Binding HasStaleApprovals}" TextWrapping="Wrap" />
+          </StackPanel>
+        </Border>
+
+        <!-- Comments Needing Action -->
+        <Border Classes="card">
+          <StackPanel Spacing="6">
+            <TextBlock Classes="section-title" Text="{Binding UnresolvedTitle}" Foreground="{Binding UnresolvedBrush}" />
+            <ItemsControl ItemsSource="{Binding UnresolvedComments}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:MonitorCommentViewModel">
+                  <Button Classes="link-btn"
+                          Content="{Binding DisplayText}"
+                          Tag="{Binding Url}"
+                          Click="OnUrlButtonClick" />
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </Border>
+
+        <!-- Waiting for Reply -->
+        <Border Classes="card">
+          <StackPanel Spacing="6">
+            <TextBlock Classes="section-title" Text="{Binding WaitingTitle}" Foreground="{Binding WaitingBrush}" />
+            <ItemsControl ItemsSource="{Binding WaitingForReply}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:MonitorCommentViewModel">
+                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Margin="0,2">
+                    <Button Grid.Column="0"
+                            Content="Action"
+                            Padding="8,2"
+                            IsVisible="{Binding HasThreadId}"
+                            Tag="{Binding}"
+                            Click="OnWaitingActionClick" />
+                    <Button Grid.Column="1"
+                            Classes="link-btn"
+                            Content="{Binding DisplayText}"
+                            Tag="{Binding Url}"
+                            Click="OnUrlButtonClick" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+
+    <!-- Status + Countdown + Controls -->
+    <Border Grid.Row="2" Classes="card">
+      <StackPanel Spacing="8">
+        <TextBlock Text="{Binding UpdatedText}" Classes="muted" />
+        <ProgressBar Minimum="0" Maximum="100" Value="{Binding ProgressFraction}" Height="8" />
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+          <TextBlock Grid.Column="0"
+                     Text="{Binding StatusText}"
+                     Foreground="{Binding StatusBrush}"
+                     TextWrapping="Wrap"
+                     VerticalAlignment="Center" />
+          <Button Grid.Column="1"
+                  Content="Add 2h"
+                  IsVisible="{Binding IsExtendVisible}"
+                  Click="OnExtendClick" />
+          <Button Grid.Column="2"
+                  Content="Check Now"
+                  Classes="accent"
+                  IsVisible="{Binding IsCheckNowVisible}"
+                  IsEnabled="{Binding CanCheckNow}"
+                  Click="OnCheckNowClick" />
+        </Grid>
+      </StackPanel>
+    </Border>
+
+    <!-- Debug Toggle -->
+    <StackPanel Grid.Row="3" Orientation="Horizontal" IsVisible="{Binding HasDebugFile}">
+      <Button Content="{Binding DebugToggleText}" Click="OnToggleDebugClick" />
+    </StackPanel>
+
+    <!-- Collapsible Debug Output -->
+    <Border Grid.Row="4" Classes="card" Height="180" IsVisible="{Binding IsDebugExpanded}">
+      <ListBox x:Name="DebugList" ItemsSource="{Binding DebugLines}" FontFamily="Cascadia Mono, Consolas, Menlo, monospace" FontSize="11" />
+    </Border>
+  </Grid>
+</Window>

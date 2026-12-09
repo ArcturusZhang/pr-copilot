@@ -3,5 +3,7 @@
     <Project Path="tests/FakeGitHubCli/FakeGitHubCli.csproj" />
   </Folder>
   <Project Path="src/PrCopilot/PrCopilot.csproj" />
+  <Project Path="src/PrCopilot.UI/PrCopilot.UI.csproj" />
   <Project Path="tests/PrCopilot.Tests/PrCopilot.Tests.csproj" />
+  <Project Path="tests/PrCopilot.UI.Tests/PrCopilot.UI.Tests.csproj" />
 </Solution>
