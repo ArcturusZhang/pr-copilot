@@ -24,6 +24,10 @@ internal sealed class InProcessPrMonitorViewModel : ViewModelBase, IAsyncDisposa
     private readonly Func<string?> _getSelectedModel;
     private readonly Func<string, Task<bool>>? _confirmAction;
     private readonly Action<Action> _dispatch;
+    private readonly PrRateLimitCoordinator _rateLimit;
+    private readonly bool _ownsRateLimit;
+    private readonly Action<bool>? _onMonitoringChanged;
+    private readonly Func<DateTimeOffset> _utcNow;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly SemaphoreSlim _pollGate = new(1, 1);
 
@@ -33,33 +37,34 @@ internal sealed class InProcessPrMonitorViewModel : ViewModelBase, IAsyncDisposa
     private string _title;
     private string _prUrl;
     private string _branchInfo = "";
-    private string _ciTitle = "CI: waiting for first check...";
+    private string _ciTitle = "CI: not checked yet";
     private string _ciSummary = "";
     private IBrush _ciBrush = MutedBrush;
-    private string _approvalsTitle = "Approvals: waiting...";
+    private string _approvalsTitle = "Approvals: not checked yet";
     private string _approvalsSummary = "";
     private string _staleApprovalsText = "";
     private bool _hasStaleApprovals;
     private IBrush _approvalsBrush = MutedBrush;
-    private string _unresolvedTitle = "Comments: waiting...";
+    private string _unresolvedTitle = "Comments: not checked yet";
     private IBrush _unresolvedBrush = MutedBrush;
-    private string _waitingTitle = "Waiting for reply: waiting...";
+    private string _waitingTitle = "Waiting for reply: not checked yet";
     private IBrush _waitingBrush = MutedBrush;
     private string _updatedText = "";
-    private string _statusText = "Starting in-app PR monitor...";
-    private IBrush _statusBrush = InfoBrush;
-    private string _sidebarBadgeText = "Loading";
-    private IBrush _sidebarBadgeBrush = InfoBrush;
-    private string _sidebarSummaryText = "Fetching PR status...";
+    private string _statusText = "Not actively monitored. Click 'Start Monitoring' or 'Check Once'.";
+    private IBrush _statusBrush = MutedBrush;
+    private string _sidebarBadgeText = "Not monitored";
+    private IBrush _sidebarBadgeBrush = MutedBrush;
+    private string _sidebarSummaryText = "Not monitored — click Monitor or Check Once";
     private string _terminalBannerText = "";
     private IBrush _terminalBannerBrush = WarningBrush;
     private bool _hasTerminalAction;
+    private bool _isMonitoringEnabled;
     private bool _autoMode;
     private bool _isPolling;
     private bool _isAgentBusy;
     private bool _isStopped;
     private string _chatInput = "";
-    private DateTimeOffset _nextPollAt = DateTimeOffset.UtcNow;
+    private DateTimeOffset _nextPollAt = DateTimeOffset.MaxValue;
     private bool _disposed;
 
     public InProcessPrMonitorViewModel(
@@ -73,13 +78,22 @@ internal sealed class InProcessPrMonitorViewModel : ViewModelBase, IAsyncDisposa
         string? initialTitle = null,
         string? initialUrl = null,
         Func<string, Task<bool>>? confirmAction = null,
-        Action<Action>? dispatch = null)
+        Action<Action>? dispatch = null,
+        bool initialMonitoringEnabled = false,
+        PrRateLimitCoordinator? rateLimitCoordinator = null,
+        Action<bool>? onMonitoringChanged = null,
+        Func<DateTimeOffset>? utcNow = null)
     {
         _backend = backend;
         _sdkService = sdkService;
         _getSelectedModel = getSelectedModel;
         _confirmAction = confirmAction;
         _dispatch = dispatch ?? (action => Dispatcher.UIThread.Post(action));
+        _ownsRateLimit = rateLimitCoordinator == null;
+        _rateLimit = rateLimitCoordinator ?? new PrRateLimitCoordinator();
+        _onMonitoringChanged = onMonitoringChanged;
+        _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
+        _isMonitoringEnabled = initialMonitoringEnabled;
 
         State = new MonitorState
         {
@@ -89,11 +103,21 @@ internal sealed class InProcessPrMonitorViewModel : ViewModelBase, IAsyncDisposa
             CurrentUser = currentUser,
             PrTitle = initialTitle ?? $"PR #{prNumber}",
             PrUrl = initialUrl ?? $"https://github.com/{owner}/{repo}/pull/{prNumber}",
-            CurrentState = MonitorStateId.Polling
+            CurrentState = initialMonitoringEnabled ? MonitorStateId.Polling : MonitorStateId.Idle
         };
 
         _title = string.IsNullOrWhiteSpace(initialTitle) ? $"PR #{prNumber}" : initialTitle;
         _prUrl = State.PrUrl;
+
+        if (_isMonitoringEnabled)
+        {
+            _statusText = "Starting in-app PR monitor...";
+            _statusBrush = InfoBrush;
+            _sidebarBadgeText = "Monitoring";
+            _sidebarBadgeBrush = InfoBrush;
+            _sidebarSummaryText = "Queued for status check...";
+            _nextPollAt = _utcNow();
+        }
     }
 
     public event Action? SummaryChanged;
@@ -282,6 +306,24 @@ internal sealed class InProcessPrMonitorViewModel : ViewModelBase, IAsyncDisposa
         private set => SetProperty(ref _hasTerminalAction, value);
     }
 
+    public bool IsMonitoringEnabled
+    {
+        get => _isMonitoringEnabled;
+        private set
+        {
+            if (SetProperty(ref _isMonitoringEnabled, value))
+            {
+                OnPropertyChanged(nameof(MonitoringToggleText));
+                OnPropertyChanged(nameof(CheckButtonText));
+                SummaryChanged?.Invoke();
+            }
+        }
+    }
+
+    public bool CanToggleMonitoring => !_isStopped && !_disposed;
+    public string MonitoringToggleText => _isMonitoringEnabled ? "Pause Monitoring" : "Start Monitoring";
+    public string CheckButtonText => _isMonitoringEnabled ? "Check Now" : "Check Once";
+
     public bool AutoMode
     {
         get => _autoMode;
@@ -327,10 +369,67 @@ internal sealed class InProcessPrMonitorViewModel : ViewModelBase, IAsyncDisposa
         set => SetProperty(ref _chatInput, value);
     }
 
+    public void ToggleMonitoring() => SetMonitoringEnabled(!_isMonitoringEnabled, triggerImmediatePoll: true);
+
+    public void SetMonitoringEnabled(bool enabled, bool triggerImmediatePoll = true)
+    {
+        if (_disposed || _isStopped || _isMonitoringEnabled == enabled)
+            return;
+
+        IsMonitoringEnabled = enabled;
+        State.CurrentState = enabled ? MonitorStateId.Polling : MonitorStateId.Idle;
+        _onMonitoringChanged?.Invoke(enabled);
+
+        if (enabled)
+        {
+            var now = _utcNow();
+            if (_rateLimit.IsRateLimited(now))
+            {
+                var banner = _rateLimit.FormatBanner(now);
+                StatusText = banner ?? "GitHub API rate limit exceeded; waiting for reset.";
+                StatusBrush = WarningBrush;
+                SidebarBadgeText = "Rate limited";
+                SidebarBadgeBrush = WarningBrush;
+                SidebarSummaryText = "Waiting for GitHub rate limit reset";
+                return;
+            }
+
+            SidebarBadgeText = "Monitoring";
+            SidebarBadgeBrush = InfoBrush;
+            SidebarSummaryText = "Checking PR status...";
+            _nextPollAt = now;
+            if (triggerImmediatePoll)
+                _ = PollNowAsync();
+        }
+        else
+        {
+            _nextPollAt = DateTimeOffset.MaxValue;
+            SidebarBadgeText = "Not monitored";
+            SidebarBadgeBrush = MutedBrush;
+            SidebarSummaryText = "Paused — click Monitor to resume or Check Once";
+            StatusText = "Monitoring paused. Click 'Start Monitoring' to resume periodic checks or 'Check Once' for a single refresh.";
+            StatusBrush = MutedBrush;
+        }
+    }
+
     public void TickSchedule(DateTimeOffset now)
     {
-        if (_disposed || _isStopped || _isPolling || _isAgentBusy || HasTerminalAction)
+        if (_disposed || _isStopped || !_isMonitoringEnabled || _isPolling || _isAgentBusy || HasTerminalAction)
             return;
+
+        if (_rateLimit.IsRateLimited(now))
+        {
+            var banner = _rateLimit.FormatBanner(now);
+            if (banner != null)
+            {
+                StatusText = banner;
+                StatusBrush = WarningBrush;
+                SidebarBadgeText = "Rate limited";
+                SidebarBadgeBrush = WarningBrush;
+            }
+            return;
+        }
+
         if (now >= _nextPollAt)
             _ = PollNowAsync();
         else
@@ -347,6 +446,7 @@ internal sealed class InProcessPrMonitorViewModel : ViewModelBase, IAsyncDisposa
         if (!await _pollGate.WaitAsync(0).ConfigureAwait(false))
             return;
 
+        var concurrencyAcquired = false;
         try
         {
             _dispatch(() =>
@@ -356,22 +456,46 @@ internal sealed class InProcessPrMonitorViewModel : ViewModelBase, IAsyncDisposa
                 StatusBrush = InfoBrush;
             });
 
+            await _rateLimit.ConcurrencyGate.WaitAsync(_lifetime.Token).ConfigureAwait(false);
+            concurrencyAcquired = true;
+
             var status = await _backend.FetchStatusAsync(
                 State.Owner,
                 State.Repo,
                 State.PrNumber,
                 State.PrAuthor,
                 State.CurrentUser,
-                cleanUpThreads: true,
+                cleanUpThreads: _isMonitoringEnabled,
                 _lifetime.Token).ConfigureAwait(false);
 
+            _rateLimit.RecordSuccess();
             ApplyFetchedStatus(status);
         }
         catch (OperationCanceledException)
         {
         }
+        catch (Exception ex) when (GitHubRateLimitHelper.IsRateLimitError(ex))
+        {
+            var now = _utcNow();
+            DateTimeOffset? resetAt = GitHubRateLimitHelper.TryParseResetTime(ex.Message, out var parsed)
+                ? parsed
+                : await _backend.QueryRateLimitResetAsync(_lifetime.Token).ConfigureAwait(false);
+            var until = _rateLimit.RecordRateLimit(resetAt, now);
+            var banner = _rateLimit.FormatBanner(now) ?? $"GitHub API rate limit exceeded. Paused until {until.LocalDateTime:h:mm:ss tt}.";
+
+            _dispatch(() =>
+            {
+                StatusText = banner;
+                StatusBrush = WarningBrush;
+                SidebarBadgeText = "Rate limited";
+                SidebarBadgeBrush = WarningBrush;
+                SidebarSummaryText = $"Rate limit paused until {until.LocalDateTime:h:mm tt}";
+                _nextPollAt = until;
+            });
+        }
         catch (Exception ex)
         {
+            var now = _utcNow();
             _dispatch(() =>
             {
                 StatusText = $"⚠️ Status check failed: {ex.Message}";
@@ -379,11 +503,13 @@ internal sealed class InProcessPrMonitorViewModel : ViewModelBase, IAsyncDisposa
                 SidebarBadgeText = "Error";
                 SidebarBadgeBrush = ErrorBrush;
                 SidebarSummaryText = ex.Message;
-                _nextPollAt = DateTimeOffset.UtcNow.AddSeconds(60);
+                _nextPollAt = _isMonitoringEnabled ? now.AddSeconds(90) : DateTimeOffset.MaxValue;
             });
         }
         finally
         {
+            if (concurrencyAcquired)
+                _rateLimit.ConcurrencyGate.Release();
             _dispatch(() => IsPolling = false);
             _pollGate.Release();
         }
@@ -499,6 +625,7 @@ internal sealed class InProcessPrMonitorViewModel : ViewModelBase, IAsyncDisposa
                 PrUrl = State.PrUrl;
                 BranchInfo = $"{State.HeadBranch} → {State.BaseBranch}";
                 _isStopped = true;
+                IsMonitoringEnabled = false;
                 ClearTerminalState();
                 StatusText = info.IsMerged ? "✅ PR merged!" : "⏹️ PR closed.";
                 StatusBrush = info.IsMerged ? SuccessBrush : MutedBrush;
@@ -507,6 +634,7 @@ internal sealed class InProcessPrMonitorViewModel : ViewModelBase, IAsyncDisposa
                 SidebarSummaryText = info.IsMerged ? "Merged" : "Closed";
                 UpdatedText = $"Last updated: {DateTime.Now:h:mm:ss tt}";
                 OnPropertyChanged(nameof(CanCheckNow));
+                OnPropertyChanged(nameof(CanToggleMonitoring));
             });
             return;
         }
@@ -541,10 +669,19 @@ internal sealed class InProcessPrMonitorViewModel : ViewModelBase, IAsyncDisposa
             else
             {
                 ClearTerminalState();
-                var intervalSeconds = State.Checks.InProgress > 0 || State.Checks.Queued > 0 ? 45 : 90;
-                _nextPollAt = DateTimeOffset.UtcNow.AddSeconds(intervalSeconds);
-                StatusText = $"💤 Next check in {intervalSeconds}s";
-                StatusBrush = InfoBrush;
+                if (_isMonitoringEnabled)
+                {
+                    var intervalSeconds = State.Checks.InProgress > 0 || State.Checks.Queued > 0 ? 45 : 90;
+                    _nextPollAt = _utcNow().AddSeconds(intervalSeconds);
+                    StatusText = $"💤 Next check in {intervalSeconds}s";
+                    StatusBrush = InfoBrush;
+                }
+                else
+                {
+                    _nextPollAt = DateTimeOffset.MaxValue;
+                    StatusText = "Single check complete (not actively monitored).";
+                    StatusBrush = MutedBrush;
+                }
                 UpdateSidebarHealthySummary();
             }
         });
@@ -915,5 +1052,7 @@ internal sealed class InProcessPrMonitorViewModel : ViewModelBase, IAsyncDisposa
         }
         _lifetime.Dispose();
         _pollGate.Dispose();
+        if (_ownsRateLimit)
+            _rateLimit.Dispose();
     }
 }

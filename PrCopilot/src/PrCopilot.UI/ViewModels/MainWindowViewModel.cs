@@ -17,22 +17,30 @@ internal sealed class MainWindowViewModel : ViewModelBase, IDisposable
 
     private readonly ICopilotSdkService _sdkService;
     private readonly IPrMonitorBackend _prBackend;
+    private readonly PrRateLimitCoordinator _rateLimitCoordinator;
+    private readonly MonitoredPrStore _monitoredPrStore;
+    private readonly Func<DateTimeOffset> _utcNow;
     private readonly Func<string, InboxViewModel> _createInboxViewModel;
     private readonly Func<int, string, string, string?, bool, MonitorViewModel> _createMonitorViewModel;
     private readonly Func<IReadOnlyList<MonitorRegistryEntry>> _discoverMonitors;
     private readonly Func<string?, IReadOnlyList<string>?, CancellationToken, Task>? _customLaunchPrMonitor;
     private readonly bool _manageMonitorPidFiles;
     private readonly bool _ownsSdkService;
+    private readonly bool _ownsRateLimitCoordinator;
     private readonly Dictionary<string, int> _dismissedMonitorPids = new(StringComparer.OrdinalIgnoreCase);
 
     private Func<InboxClarificationPrompt, Task<InboxClarificationResolution?>>? _clarificationHandler;
     private Func<string, Task<bool>>? _confirmHandler;
+    private string? _cachedCurrentUser;
     private int _selectedTopTabIndex;
     private InboxViewModel? _activeInbox;
     private MonitorTabItem? _selectedMonitorTab;
     private EngageChatViewModel? _selectedEngageChat;
     private string _prTargetInput = "";
+    private string _prFilterText = "";
+    private bool _showMonitoringOnly;
     private string _monitorLaunchStatus = "";
+    private string _rateLimitBanner = "";
     private bool _isLaunchingMonitor;
     private string _inboxError = "";
     private bool _disposed;
@@ -48,18 +56,27 @@ internal sealed class MainWindowViewModel : ViewModelBase, IDisposable
         Func<string?, IReadOnlyList<string>?, CancellationToken, Task>? launchPrMonitor = null,
         bool manageMonitorPidFiles = true,
         ICopilotSdkService? sdkService = null,
-        IPrMonitorBackend? prBackend = null)
+        IPrMonitorBackend? prBackend = null,
+        PrRateLimitCoordinator? rateLimitCoordinator = null,
+        MonitoredPrStore? monitoredPrStore = null,
+        Func<DateTimeOffset>? utcNow = null)
     {
         var profileDiscoverer = discoverProfiles ?? (() => ProfileDiscovery.Discover());
         _ownsSdkService = sdkService == null;
         _sdkService = sdkService ?? new CopilotSdkService();
         _prBackend = prBackend ?? new GitHubPrMonitorBackend();
+        _ownsRateLimitCoordinator = rateLimitCoordinator == null;
+        _rateLimitCoordinator = rateLimitCoordinator ?? new PrRateLimitCoordinator(maxConcurrentFetches: 2);
+        _monitoredPrStore = monitoredPrStore ?? new MonitoredPrStore();
+        _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
         _createInboxViewModel = createInboxViewModel ?? CreateDefaultInboxViewModel;
         _createMonitorViewModel = createMonitorViewModel ?? ((pr, log, trig, dbg, managePid) =>
             new MonitorViewModel(pr, log, trig, dbg, managePidFile: managePid));
         _discoverMonitors = discoverMonitors ?? (() => MonitorRegistry.DiscoverActive());
         _customLaunchPrMonitor = launchPrMonitor;
         _manageMonitorPidFiles = manageMonitorPidFiles;
+
+        _rateLimitCoordinator.StateChanged += OnRateLimitStateChanged;
 
         var discoveredProfiles = profileDiscoverer();
         ProfilePicker = new ProfilePickerViewModel(
@@ -103,6 +120,7 @@ internal sealed class MainWindowViewModel : ViewModelBase, IDisposable
 
     public ProfilePickerViewModel ProfilePicker { get; }
     public ObservableCollection<MonitorTabItem> MonitoredPrs { get; } = [];
+    public ObservableCollection<MonitorTabItem> FilteredMonitoredPrs { get; } = [];
     public ObservableCollection<EngageChatViewModel> EngageChats { get; } = [];
 
     public void SetDialogHandlers(
@@ -189,7 +207,48 @@ internal sealed class MainWindowViewModel : ViewModelBase, IDisposable
     public MonitorViewModel? SelectedExternalMonitor => _selectedMonitorTab?.ExternalMonitor;
     public bool HasMonitoredPrs => MonitoredPrs.Count > 0;
     public bool HasNoMonitoredPrs => MonitoredPrs.Count == 0;
-    public string MyPrsTabHeader => MonitoredPrs.Count > 0 ? $"My PRs ({MonitoredPrs.Count})" : "My PRs";
+    public int ActiveMonitorCount => MonitoredPrs.Count(t => t.IsActivelyMonitored);
+    public string MyPrsTabHeader =>
+        MonitoredPrs.Count == 0
+            ? "My PRs"
+            : ActiveMonitorCount == MonitoredPrs.Count
+                ? $"My PRs ({MonitoredPrs.Count})"
+                : $"My PRs ({ActiveMonitorCount}/{MonitoredPrs.Count})";
+
+    public string PrFilterSummary =>
+        $"Showing {FilteredMonitoredPrs.Count} of {MonitoredPrs.Count} ({ActiveMonitorCount} monitoring)";
+
+    public string PrFilterText
+    {
+        get => _prFilterText;
+        set
+        {
+            if (SetProperty(ref _prFilterText, value))
+                RefreshFilteredMonitors();
+        }
+    }
+
+    public bool ShowMonitoringOnly
+    {
+        get => _showMonitoringOnly;
+        set
+        {
+            if (SetProperty(ref _showMonitoringOnly, value))
+                RefreshFilteredMonitors();
+        }
+    }
+
+    public string RateLimitBanner
+    {
+        get => _rateLimitBanner;
+        private set
+        {
+            if (SetProperty(ref _rateLimitBanner, value))
+                OnPropertyChanged(nameof(HasRateLimitBanner));
+        }
+    }
+
+    public bool HasRateLimitBanner => !string.IsNullOrWhiteSpace(_rateLimitBanner);
 
     public string WindowTitle =>
         _activeInbox != null
@@ -379,12 +438,16 @@ internal sealed class MainWindowViewModel : ViewModelBase, IDisposable
         string currentUser,
         string? initialTitle = null,
         string? initialUrl = null,
-        bool selectTab = true)
+        bool selectTab = true,
+        bool startMonitoring = true)
     {
-        var key = $"inproc:{owner.ToLowerInvariant()}/{repo.ToLowerInvariant()}#{prNumber}";
+        var persistKey = $"{owner}/{repo}#{prNumber}";
+        var key = $"inproc:{persistKey.ToLowerInvariant()}";
         var existing = MonitoredPrs.FirstOrDefault(t => string.Equals(t.Key, key, StringComparison.OrdinalIgnoreCase));
         if (existing != null)
         {
+            if (startMonitoring && existing.InProcessMonitor is { IsMonitoringEnabled: false } existingVm)
+                existingVm.SetMonitoringEnabled(true, triggerImmediatePoll: true);
             if (selectTab)
             {
                 SelectedMonitorTab = existing;
@@ -392,6 +455,9 @@ internal sealed class MainWindowViewModel : ViewModelBase, IDisposable
             }
             return existing;
         }
+
+        if (startMonitoring)
+            _monitoredPrStore.Add(persistKey);
 
         var vm = new InProcessPrMonitorViewModel(
             owner,
@@ -403,7 +469,18 @@ internal sealed class MainWindowViewModel : ViewModelBase, IDisposable
             () => _activeInbox?.SelectedModelId,
             initialTitle,
             initialUrl,
-            confirmAction: prompt => _confirmHandler != null ? _confirmHandler(prompt) : Task.FromResult(true));
+            confirmAction: prompt => _confirmHandler != null ? _confirmHandler(prompt) : Task.FromResult(true),
+            initialMonitoringEnabled: startMonitoring,
+            rateLimitCoordinator: _rateLimitCoordinator,
+            onMonitoringChanged: enabled =>
+            {
+                if (enabled)
+                    _monitoredPrStore.Add(persistKey);
+                else
+                    _monitoredPrStore.Remove(persistKey);
+                Dispatcher.UIThread.Post(NotifyMonitorCollectionChanged);
+            },
+            utcNow: _utcNow);
 
         var tab = new MonitorTabItem(key, vm);
         MonitoredPrs.Add(tab);
@@ -414,8 +491,17 @@ internal sealed class MainWindowViewModel : ViewModelBase, IDisposable
         if (selectTab)
             SelectedTopTabIndex = MyPrsTabIndex;
 
-        _ = vm.PollNowAsync();
+        if (startMonitoring)
+            _ = vm.PollNowAsync();
         return tab;
+    }
+
+    public void ToggleMonitorTab(MonitorTabItem tab)
+    {
+        if (tab.InProcessMonitor == null)
+            return;
+        tab.InProcessMonitor.ToggleMonitoring();
+        NotifyMonitorCollectionChanged();
     }
 
     public void CloseMonitorTab(MonitorTabItem tab, bool markDismissed = true)
@@ -425,6 +511,9 @@ internal sealed class MainWindowViewModel : ViewModelBase, IDisposable
 
         if (markDismissed && tab.IsExternal)
             _dismissedMonitorPids[tab.Key] = tab.ServerPid;
+
+        if (tab.IsInProcess)
+            _monitoredPrStore.Remove(tab.RepoAndNumber);
 
         var index = MonitoredPrs.IndexOf(tab);
         MonitoredPrs.Remove(tab);
@@ -492,8 +581,8 @@ internal sealed class MainWindowViewModel : ViewModelBase, IDisposable
 
             if (string.IsNullOrWhiteSpace(prTarget))
             {
-                MonitorLaunchStatus = "Discovering your open pull requests...";
-                var user = await Task.Run(() => _prBackend.FetchCurrentUserAsync(cancellationToken), cancellationToken);
+                MonitorLaunchStatus = "Loading your open pull requests...";
+                var user = await GetCachedUserAsync(cancellationToken);
                 var prs = await Task.Run(() => _prBackend.FetchUserPrsAsync(user, cancellationToken), cancellationToken);
                 if (_disposed)
                     return;
@@ -504,13 +593,23 @@ internal sealed class MainWindowViewModel : ViewModelBase, IDisposable
                     return;
                 }
 
+                var autoResumed = 0;
                 for (var i = 0; i < prs.Count; i++)
                 {
                     var pr = prs[i];
-                    AttachInProcessMonitor(pr.Owner, pr.Repo, pr.Number, user, pr.Title, pr.Url, selectTab: i == 0);
+                    var persistKey = $"{pr.Owner}/{pr.Repo}#{pr.Number}";
+                    var shouldMonitor = _monitoredPrStore.Contains(persistKey);
+                    if (shouldMonitor)
+                        autoResumed++;
+                    AttachInProcessMonitor(pr.Owner, pr.Repo, pr.Number, user, pr.Title, pr.Url,
+                        selectTab: i == 0 && SelectedMonitorTab == null,
+                        startMonitoring: shouldMonitor);
                 }
 
-                MonitorLaunchStatus = $"Monitoring {prs.Count} open PR(s) for @{user} in-app.";
+                SelectedTopTabIndex = MyPrsTabIndex;
+                MonitorLaunchStatus = autoResumed > 0
+                    ? $"Loaded {prs.Count} open PR(s) for @{user} ({autoResumed} actively monitoring). Click Monitor on any PR to track it."
+                    : $"Loaded {prs.Count} open PR(s) for @{user} (none actively monitoring). Select any PR and click Monitor or Check Once.";
                 return;
             }
 
@@ -531,11 +630,11 @@ internal sealed class MainWindowViewModel : ViewModelBase, IDisposable
                 return;
             }
 
-            var currentUser = await Task.Run(() => _prBackend.FetchCurrentUserAsync(cancellationToken), cancellationToken);
+            var currentUser = await GetCachedUserAsync(cancellationToken);
             if (_disposed)
                 return;
 
-            AttachInProcessMonitor(resolved.Owner, resolved.Repo, resolved.PrNumber, currentUser, selectTab: true);
+            AttachInProcessMonitor(resolved.Owner, resolved.Repo, resolved.PrNumber, currentUser, selectTab: true, startMonitoring: true);
             MonitorLaunchStatus = $"Monitoring {resolved.DisplayKey} in-app.";
             PrTargetInput = "";
         }
@@ -577,10 +676,15 @@ internal sealed class MainWindowViewModel : ViewModelBase, IDisposable
 
     public void PollMonitors()
     {
-        if (_disposed || MonitoredPrs.Count == 0)
+        if (_disposed)
             return;
 
-        var now = DateTimeOffset.UtcNow;
+        var now = _utcNow();
+        UpdateRateLimitBanner(now);
+
+        if (MonitoredPrs.Count == 0)
+            return;
+
         foreach (var tab in MonitoredPrs.ToList())
         {
             tab.ExternalMonitor?.PollOnce();
@@ -601,6 +705,8 @@ internal sealed class MainWindowViewModel : ViewModelBase, IDisposable
             return;
         _disposed = true;
 
+        _rateLimitCoordinator.StateChanged -= OnRateLimitStateChanged;
+
         _activeInbox?.Dispose();
         _activeInbox = null;
 
@@ -614,6 +720,10 @@ internal sealed class MainWindowViewModel : ViewModelBase, IDisposable
         foreach (var tab in MonitoredPrs.ToList())
             tab.Dispose();
         MonitoredPrs.Clear();
+        FilteredMonitoredPrs.Clear();
+
+        if (_ownsRateLimitCoordinator)
+            _rateLimitCoordinator.Dispose();
 
         if (_ownsSdkService)
         {
@@ -622,11 +732,56 @@ internal sealed class MainWindowViewModel : ViewModelBase, IDisposable
         }
     }
 
+    private async Task<string> GetCachedUserAsync(CancellationToken cancellationToken)
+    {
+        if (!string.IsNullOrWhiteSpace(_cachedCurrentUser))
+            return _cachedCurrentUser;
+
+        var user = await Task.Run(() => _prBackend.FetchCurrentUserAsync(cancellationToken), cancellationToken);
+        if (!string.IsNullOrWhiteSpace(user))
+            _cachedCurrentUser = user;
+        return user;
+    }
+
+    private void OnRateLimitStateChanged() =>
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!_disposed)
+                UpdateRateLimitBanner(_utcNow());
+        });
+
+    private void UpdateRateLimitBanner(DateTimeOffset now) =>
+        RateLimitBanner = _rateLimitCoordinator.FormatBanner(now) ?? "";
+
+    private void RefreshFilteredMonitors()
+    {
+        var query = (_prFilterText ?? "").Trim();
+        var matching = MonitoredPrs.Where(tab =>
+        {
+            if (_showMonitoringOnly && !tab.IsActivelyMonitored)
+                return false;
+            if (string.IsNullOrEmpty(query))
+                return true;
+            return tab.PrTitle.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                   tab.RepoAndNumber.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                   ($"#{tab.PrNumber}").Contains(query, StringComparison.OrdinalIgnoreCase);
+        }).ToList();
+
+        FilteredMonitoredPrs.Clear();
+        foreach (var item in matching)
+            FilteredMonitoredPrs.Add(item);
+
+        OnPropertyChanged(nameof(PrFilterSummary));
+    }
+
     private void NotifyMonitorCollectionChanged()
     {
+        RefreshFilteredMonitors();
         OnPropertyChanged(nameof(HasMonitoredPrs));
         OnPropertyChanged(nameof(HasNoMonitoredPrs));
+        OnPropertyChanged(nameof(ActiveMonitorCount));
         OnPropertyChanged(nameof(MyPrsTabHeader));
+        OnPropertyChanged(nameof(PrFilterSummary));
     }
 
     private void NotifyEngageCollectionChanged()

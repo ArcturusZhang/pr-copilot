@@ -164,6 +164,12 @@ internal sealed partial class MainWindow : Window
     private void OnRefreshMonitorsClick(object? sender, RoutedEventArgs e) =>
         _viewModel.DiscoverActiveMonitors(includeDismissed: true);
 
+    private void OnToggleMonitorTabClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: MonitorTabItem tab })
+            _viewModel.ToggleMonitorTab(tab);
+    }
+
     private void OnCloseMonitorTabClick(object? sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: MonitorTabItem tab })

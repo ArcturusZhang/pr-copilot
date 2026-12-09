@@ -6,16 +6,18 @@
   <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" Margin="12" RowSpacing="10">
     <!-- Top Health & Global Actions -->
     <Border Grid.Row="0" Classes="card">
-      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
-        <Border Grid.Column="0" Classes="pill" Background="{Binding ConnectionStatusBrush}" VerticalAlignment="Top" Margin="0,2,0,0">
-          <TextBlock Classes="pill-text" Text="{Binding ConnectionStatusText}" />
-        </Border>
-        <TextBlock Grid.Column="1"
-                   Text="{Binding HealthText}"
-                   TextWrapping="Wrap"
-                   FontSize="12"
-                   VerticalAlignment="Center" />
-        <WrapPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top" ItemSpacing="6" LineSpacing="6">
+      <Grid RowDefinitions="Auto,Auto" RowSpacing="8">
+        <Grid Grid.Row="0" ColumnDefinitions="Auto,*" ColumnSpacing="10">
+          <Border Grid.Column="0" Classes="pill" Background="{Binding ConnectionStatusBrush}" VerticalAlignment="Top" Margin="0,2,0,0">
+            <TextBlock Classes="pill-text" Text="{Binding ConnectionStatusText}" />
+          </Border>
+          <TextBlock Grid.Column="1"
+                     Text="{Binding HealthText}"
+                     TextWrapping="Wrap"
+                     FontSize="12"
+                     VerticalAlignment="Center" />
+        </Grid>
+        <WrapPanel x:Name="HeaderActionsPanel" Grid.Row="1" Orientation="Horizontal" ItemSpacing="6" LineSpacing="6">
           <ComboBox x:Name="ModelCombo"
                     Width="190"
                     ItemsSource="{Binding AvailableModels}"
@@ -42,7 +44,7 @@
     <!-- Filter & Pagination Toolbar -->
     <Border Grid.Row="1" Classes="card" Padding="10">
       <Grid RowDefinitions="Auto,Auto" RowSpacing="8">
-        <Grid Grid.Row="0" ColumnDefinitions="Auto,240,Auto,*,Auto,Auto,Auto,76,Auto,Auto,Auto" ColumnSpacing="8">
+        <Grid Grid.Row="0" ColumnDefinitions="Auto,220,Auto,*,Auto,Auto" ColumnSpacing="8">
           <TextBlock Grid.Column="0" Text="View:" VerticalAlignment="Center" />
           <ComboBox x:Name="ViewCombo"
                     Grid.Column="1"
@@ -57,16 +59,24 @@
                    KeyDown="OnSearchKeyDown" />
           <Button Grid.Column="4" Content="Apply" Click="OnApplyFilterClick" />
           <Button Grid.Column="5" Content="Clear" Click="OnClearSearchClick" />
-          <TextBlock Grid.Column="6" Text="Size:" VerticalAlignment="Center" />
-          <TextBox x:Name="PageSizeBox"
-                   Grid.Column="7"
-                   Text="{Binding PageSizeText}"
-                   KeyDown="OnSearchKeyDown" />
-          <Button Grid.Column="8" Content="◀ Prev" IsEnabled="{Binding CanPreviousPage}" Click="OnPreviousPageClick" />
-          <Button Grid.Column="9" Content="{Binding PageButtonText}" Click="OnGoToPageClick" />
-          <Button Grid.Column="10" Content="Next ▶" IsEnabled="{Binding CanNextPage}" Click="OnNextPageClick" />
         </Grid>
-        <TextBlock Grid.Row="1" Text="{Binding PageSummaryText}" Classes="muted" TextTrimming="CharacterEllipsis" />
+        <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="10">
+          <TextBlock Grid.Column="0"
+                     Text="{Binding PageSummaryText}"
+                     Classes="muted"
+                     VerticalAlignment="Center"
+                     TextTrimming="CharacterEllipsis" />
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+            <TextBlock Text="Size:" VerticalAlignment="Center" />
+            <TextBox x:Name="PageSizeBox"
+                     Width="64"
+                     Text="{Binding PageSizeText}"
+                     KeyDown="OnSearchKeyDown" />
+            <Button Content="◀ Prev" IsEnabled="{Binding CanPreviousPage}" Click="OnPreviousPageClick" />
+            <Button Content="{Binding PageButtonText}" Click="OnGoToPageClick" />
+            <Button Content="Next ▶" IsEnabled="{Binding CanNextPage}" Click="OnNextPageClick" />
+          </StackPanel>
+        </Grid>
       </Grid>
     </Border>
 

@@ -6,24 +6,32 @@
   <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="10">
     <!-- PR Header + Controls -->
     <Border Grid.Row="0" Classes="card" Padding="10">
-      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-        <StackPanel Grid.Column="0" Spacing="2">
+      <Grid RowDefinitions="Auto,Auto" RowSpacing="8">
+        <StackPanel Grid.Row="0" Spacing="2">
           <Button Classes="link-btn"
                   Content="{Binding HeaderText}"
                   FontSize="15"
                   FontWeight="SemiBold"
                   IsEnabled="{Binding HasPrUrl}"
                   Click="OnHeaderClick" />
-          <StackPanel Orientation="Horizontal" Spacing="10">
+          <WrapPanel Orientation="Horizontal" ItemSpacing="10" LineSpacing="4">
             <TextBlock Text="{Binding RepoAndNumber}" Classes="muted" />
             <TextBlock Text="{Binding BranchInfo}" Classes="muted" />
             <TextBlock Text="{Binding UpdatedText}" Classes="muted" />
-          </StackPanel>
+          </WrapPanel>
         </StackPanel>
-        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+        <WrapPanel x:Name="PrHeaderActionsPanel" Grid.Row="1" Orientation="Horizontal" ItemSpacing="8" LineSpacing="6">
+          <Button x:Name="ToggleMonitoringButton"
+                  Content="{Binding MonitoringToggleText}"
+                  Classes="accent"
+                  IsEnabled="{Binding CanToggleMonitoring}"
+                  Click="OnToggleMonitoringClick" />
+          <Button x:Name="CheckOnceButton"
+                  Content="{Binding CheckButtonText}"
+                  IsEnabled="{Binding CanCheckNow}"
+                  Click="OnCheckNowClick" />
           <ToggleSwitch Content="Auto Mode" IsChecked="{Binding AutoMode}" OnContent="Auto On" OffContent="Auto Off" />
-          <Button Content="Check Now" Classes="accent" IsEnabled="{Binding CanCheckNow}" Click="OnCheckNowClick" />
-        </StackPanel>
+        </WrapPanel>
       </Grid>
     </Border>
 

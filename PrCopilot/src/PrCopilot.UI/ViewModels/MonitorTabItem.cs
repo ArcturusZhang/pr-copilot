@@ -61,6 +61,9 @@ internal sealed class MonitorTabItem : ViewModelBase, IDisposable
 
     public bool IsInProcess => InProcessMonitor != null;
     public bool IsExternal => ExternalMonitor != null;
+    public bool IsActivelyMonitored => IsExternal || InProcessMonitor?.IsMonitoringEnabled == true;
+    public bool CanToggleMonitoring => IsInProcess && InProcessMonitor?.CanToggleMonitoring == true;
+    public string MonitorToggleLabel => InProcessMonitor?.IsMonitoringEnabled == true ? "Pause" : "Monitor";
 
     public string TabTitle => $"{RepoAndNumber} — {PrTitle}";
 
@@ -139,6 +142,9 @@ internal sealed class MonitorTabItem : ViewModelBase, IDisposable
         StatusBadgeText = InProcessMonitor.SidebarBadgeText;
         StatusBadgeBrush = InProcessMonitor.SidebarBadgeBrush;
         StatusSummaryText = InProcessMonitor.SidebarSummaryText;
+        OnPropertyChanged(nameof(IsActivelyMonitored));
+        OnPropertyChanged(nameof(CanToggleMonitoring));
+        OnPropertyChanged(nameof(MonitorToggleLabel));
     }
 
     public void Dispose()

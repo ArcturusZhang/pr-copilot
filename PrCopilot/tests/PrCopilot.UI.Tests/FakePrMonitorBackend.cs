@@ -9,6 +9,10 @@ internal sealed class FakePrMonitorBackend : IPrMonitorBackend
 {
     public string CurrentUser { get; set; } = "octocat";
     public List<UserPrInfo> UserPrs { get; set; } = [];
+    public DateTimeOffset? RateLimitResetAt { get; set; }
+    public int FetchUserCalls { get; private set; }
+    public int FetchStatusCalls { get; private set; }
+    public Func<string, string, int, CancellationToken, Task<PrStatus>>? AsyncStatusFactory { get; set; }
     public Func<string, string, int, PrStatus> StatusFactory { get; set; } =
         (owner, repo, number) => new PrStatus
         {
@@ -27,8 +31,11 @@ internal sealed class FakePrMonitorBackend : IPrMonitorBackend
     public List<string> MergedPrs { get; } = [];
     public List<string> RerunCalls { get; } = [];
 
-    public Task<string> FetchCurrentUserAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult(CurrentUser);
+    public Task<string> FetchCurrentUserAsync(CancellationToken cancellationToken = default)
+    {
+        FetchUserCalls++;
+        return Task.FromResult(CurrentUser);
+    }
 
     public Task<List<UserPrInfo>> FetchUserPrsAsync(string user, CancellationToken cancellationToken = default) =>
         Task.FromResult(UserPrs);
@@ -37,8 +44,13 @@ internal sealed class FakePrMonitorBackend : IPrMonitorBackend
         Task.FromResult(new PrTargetReference("owner", "repo", prNumber));
 
     public Task<PrStatus> FetchStatusAsync(string owner, string repo, int prNumber, string prAuthor, string currentUser,
-        bool cleanUpThreads = true, CancellationToken cancellationToken = default) =>
-        Task.FromResult(StatusFactory(owner, repo, prNumber));
+        bool cleanUpThreads = true, CancellationToken cancellationToken = default)
+    {
+        FetchStatusCalls++;
+        return AsyncStatusFactory != null
+            ? AsyncStatusFactory(owner, repo, prNumber, cancellationToken)
+            : Task.FromResult(StatusFactory(owner, repo, prNumber));
+    }
 
     public Task<string> MergePrSquashAsync(string owner, string repo, int prNumber, CancellationToken cancellationToken = default)
     {
@@ -51,4 +63,7 @@ internal sealed class FakePrMonitorBackend : IPrMonitorBackend
         RerunCalls.Add($"{owner}/{repo}@{headSha}");
         return Task.FromResult("Triggered rerun for 1 failed workflow.");
     }
+
+    public Task<DateTimeOffset?> QueryRateLimitResetAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(RateLimitResetAt);
 }

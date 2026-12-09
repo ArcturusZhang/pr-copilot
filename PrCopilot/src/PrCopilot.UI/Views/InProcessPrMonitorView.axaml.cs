@@ -42,6 +42,9 @@ internal sealed partial class InProcessPrMonitorView : UserControl
             vm.OpenUrl(url);
     }
 
+    private void OnToggleMonitoringClick(object? sender, RoutedEventArgs e) =>
+        (DataContext as InProcessPrMonitorViewModel)?.ToggleMonitoring();
+
     private async void OnCheckNowClick(object? sender, RoutedEventArgs e)
     {
         if (DataContext is InProcessPrMonitorViewModel vm)

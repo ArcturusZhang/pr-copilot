@@ -1,5 +1,6 @@
 // Licensed under the MIT License.
 
+using System.Globalization;
 using System.Text.Json;
 using PrCopilot.StateMachine;
 
@@ -7,8 +8,30 @@ namespace PrCopilot.UI.Services;
 
 internal sealed class GitHubPrMonitorBackend : IPrMonitorBackend
 {
-    public Task<string> FetchCurrentUserAsync(CancellationToken cancellationToken = default) =>
-        PrStatusFetcher.FetchCurrentUserAsync();
+    private readonly SemaphoreSlim _userGate = new(1, 1);
+    private string? _cachedUser;
+
+    public async Task<string> FetchCurrentUserAsync(CancellationToken cancellationToken = default)
+    {
+        if (!string.IsNullOrWhiteSpace(_cachedUser))
+            return _cachedUser;
+
+        await _userGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(_cachedUser))
+                return _cachedUser;
+
+            var user = await PrStatusFetcher.FetchCurrentUserAsync().ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(user))
+                _cachedUser = user;
+            return user;
+        }
+        finally
+        {
+            _userGate.Release();
+        }
+    }
 
     public Task<List<UserPrInfo>> FetchUserPrsAsync(string user, CancellationToken cancellationToken = default) =>
         PrStatusFetcher.FetchUserPrsAsync(user);
@@ -70,5 +93,20 @@ internal sealed class GitHubPrMonitorBackend : IPrMonitorBackend
         return errors.Count == 0
             ? $"Triggered rerun for {rerunCount} failed GitHub Actions workflow run(s)."
             : $"Triggered rerun for {rerunCount} run(s); errors: {string.Join("; ", errors)}";
+    }
+
+    public async Task<DateTimeOffset?> QueryRateLimitResetAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var (ok, output) = await GitHubCliExecutor.RunGhAsync("api rate_limit --jq .resources.core.reset")
+                .ConfigureAwait(false);
+            if (ok && long.TryParse(output.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var epoch) && epoch > 0)
+                return DateTimeOffset.FromUnixTimeSeconds(epoch);
+        }
+        catch
+        {
+        }
+        return null;
     }
 }
